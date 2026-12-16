@@ -1,0 +1,6 @@
+# auto_dendrite dependencies (tested: Python 3.13 with the versions in brackets)
+numpy>=1.24          # [2.5.3]
+scipy>=1.10          # [1.18.1]  ndimage, spatial
+scikit-image>=0.21   # [0.26.0]  3D skeletonize
+tifffile>=2023.1     # [2026.9.20]
+numba>=0.58          # [0.68.1]  geodesic kernel; must match your numpy version
