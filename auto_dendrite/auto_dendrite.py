@@ -645,7 +645,7 @@ if __name__ == '__main__':
         main()          # command line: python auto_dendrite.py <folder>  |  <image> <starter> [out]
     else:
         # ---- run from PyCharm / an IDE: edit below ------------------------------------------------
-        CELL_FOLDER = r'H:\Automatic_tracer\data_sample\c1'   # needs one .tif; starter.traces is optional
+        CELL_FOLDER = r"H:\Automatic_tracer\data_sample\c1"  # needs one .tif; starter.traces is optional
         OUT_DIR = None        # None -> write next to the image as <cell>_auto.traces (never overwrites)
         ENGINE = 'adaptive'   # 'classic' = the v0.2.1 algorithm
         PARAMS = {}           # optional overrides, e.g. {'keep_bias': 0.3} (adaptive) or {'T_fg': 350} (classic)
