@@ -1,4 +1,4 @@
-# auto_dendrite (prototype v0.3.0)
+# auto_dendrite (prototype v0.4.0)
 
 The "Method" section below describes `--engine classic` (v0.2.1). The default adaptive engine is described in ../HANDOFF.md, part B.
 
@@ -43,6 +43,8 @@ First run compiles the numba kernel (~10 s extra). c1 (1024x1024x61) takes ~60-7
 8. Longest-path decomposition into SNT paths attached to the starter paths.
 
 ## Change log
+- v0.4.0: no starter needed (somata found automatically), one line per process (v0.3.0 drew ~2.2x the real length), axon label, radii, SWC output.
+  Median F1 without starter on good images: amacrine 0.89, RGC 0.84. Not yet run on c1-c5.
 - v0.3.0: adaptive engine for RGCs and amacrine cells, per-image thresholds, several cells per image, small trained network.
   Held-out median F1 on good images: amacrine 0.91, RGC 0.88 (v0.2.1 on the same cells: 0.00, 0.38). Not yet run on c1-c5.
 - v0.2.1: folder mode, IDE config block, run() function, no-overwrite output naming. Tracing unchanged.

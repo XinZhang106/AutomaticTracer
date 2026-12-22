@@ -1,7 +1,13 @@
 #### What is this
 Auto_dendrite: A vibe coded automatic tracing program in python by Claude Opus 5.5, currently only available for tracing dendritic arbor of RGC, with a small input of manual tracing for starting (excluded axons, soma + primary dendrites as starter). The program will finish the rest of the tracing locally, no further AI usage needed. 
 
-**New in v0.3.0:** works on RGCs and amacrine cells, adjusts itself to each image (no intensity thresholds to set), and can trace several cells in one image. The previous algorithm is still available with `ENGINE = 'classic'`. Tests and limitations: see HANDOFF.md.
+**New in v0.4.0:** no starter needed. Give it the image; it finds the soma (or several), traces the dendrites, labels the axon, measures radii and writes an SWC file per cell.
+
+    python auto_dendrite.py my_cell.tif
+
+The steps below for drawing a starter are now **optional**. A starter still helps in difficult images (many labelled cells, flat stacks, noisy tissue). For amacrine cells add `PARAMS = {'find_axon': False}`. The original algorithm is available with `ENGINE = 'classic'`. Tests, radius accuracy and limitations: see HANDOFF.md.
+
+![RGCs with axon (magenta), traced without a starter](docs/figures/rgc_with_axon.jpg)
 
 #### Set up/Requirement 
 **Python env**
