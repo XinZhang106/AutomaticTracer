@@ -8,8 +8,11 @@ Written 2026-12-22 by Claude (Opus 5.6) with Greg Schwartz. Last checked 2026-12
 
 ## Start here (next session, on a machine with fast server access)
 
-1. `git clone -b claude/amacrine-support https://github.com/XinZhang106/AutomaticTracer`, then `pip install -r auto_dendrite/requirements.txt`.
-   Work on this branch. Do not push to `main`; Greg and Xin review first. Fetch before pushing, because Xin also commits to this branch.
+1. `git clone -b claude/greg-tracer-dev https://github.com/XinZhang106/AutomaticTracer`, then `pip install -r auto_dendrite/requirements.txt`.
+   **Branches:** Greg's sessions push only to `claude/greg-tracer-dev`. Xin and her Claude agent work on `claude/amacrine-support`: do not push there,
+   and do not push to `main`; Greg and Xin review first. The two branches were identical up to c52f252 (2026-12-22).
+   At the start of each session run `git fetch origin` and `git log HEAD..origin/claude/amacrine-support`. If Xin has new commits, read them, merge them
+   into this branch, and repeat the check in step 3. If both sides changed the same algorithm code, ask Greg before choosing. Never force-push.
 2. Set `TRACER_SHARE` to the SchwartzLab share (see `dev/README.md`). Treat the share as read-only.
 3. Check the setup: `cd dev`, `python e4.py auto 033116Ac2,062723Ac3 check.json` should give F1 0.949 and 0.936.
 4. **First job: a clean test.** `python pick_new.py 30 20 1`, then `qc.py` and `e4.py` as in `dev/README.md`. Report these numbers before changing anything.
