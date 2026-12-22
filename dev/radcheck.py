@@ -1,4 +1,5 @@
-import numpy as np,sys; sys.path.insert(0,'../automatictracer/auto_dendrite'); import adaptive_engine as E; from radtest import synth; from scipy import ndimage as ndi
+import os,sys
+import numpy as np,sys; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); import adaptive_engine as E; from radtest import synth; from scipy import ndimage as ndi
 rng=np.random.default_rng(1); P=dict(E.DEFAULTS); tab={}
 for name,px,pz,sxy,sz in (('2P 0.44/0.5',.44,.5,.25,.9),('2P 0.8/0.5',.8,.5,.3,1.0),('confocal 0.62/0.2',.62,.2,.2,.7),('confocal 0.2/0.35',.2,.35,.15,.5)):
     sp=(pz,px,px); W=[];tr=[]

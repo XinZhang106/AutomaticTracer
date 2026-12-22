@@ -1,5 +1,6 @@
+import os
 import sys,json; from axd import *
-S=json.load(open('split.json'))
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json')))
 for n in sys.argv[1].split(','):
     for c in S[n]:
         for fn in sorted(glob.glob(f'e2e/auto4/{c}_auto*.swc')):

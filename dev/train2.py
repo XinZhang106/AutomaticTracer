@@ -1,6 +1,7 @@
+import os
 import json,sys,time,numpy as np,warnings; warnings.filterwarnings('ignore')
 import learn; from sklearn.neural_network import MLPClassifier; from sklearn.preprocessing import StandardScaler; from sklearn.pipeline import make_pipeline
-S=json.load(open('split.json')); A=S['tune']; R=S['rtune']; cs=A+R; Z={c:learn.loadc(c) for c in cs}; print('loaded',flush=True)
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); A=S['tune']; R=S['rtune']; cs=A+R; Z={c:learn.loadc(c) for c in cs}; print('loaded',flush=True)
 def fit(cs,seed=0,hid=(24,)):
     r=np.random.default_rng(seed); X=[];Y=[];W=[]
     for c in cs:

@@ -1,4 +1,5 @@
-import sys,numpy as np; sys.path.insert(0,'../automatictracer/auto_dendrite')
+import os,sys
+import sys,numpy as np; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite'))
 import ov,auto_dendrite as A
 from common import *; from t2 import prep
 def load(c):

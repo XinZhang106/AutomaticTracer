@@ -1,5 +1,6 @@
+import os
 import json,numpy as np; import ev4; from ev4 import *
-S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; V={}
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; V={}
 for c in S['tune']+S['rtune']:
     if Q[c]<.9: continue
     z=load(c); par,um=z['par'],z['um']; st=E._steps(par,um); T=st.copy()

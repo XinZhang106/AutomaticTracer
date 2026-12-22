@@ -1,4 +1,4 @@
-import sys,os,numpy as np,cv2; sys.path.insert(0,'../automatictracer/auto_dendrite'); sys.dont_write_bytecode=True
+import sys,os,numpy as np,cv2; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); sys.dont_write_bytecode=True
 import adaptive_engine as E,auto_dendrite as A,e2e; from common import *; from t2 import prep
 from scipy import ndimage as ndi
 COL=[(90,220,60),(255,140,40),(200,80,255),(0,200,255)]

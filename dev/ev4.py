@@ -1,3 +1,4 @@
+import os
 """prototype of selection -> one line -> spurs on cached automatic candidates"""
 import sys,json,time,numpy as np,pickle; import post,h,learn,sh; E=post.E; from common import *; from scipy.spatial import cKDTree
 MODEL=json.load(open(E.MODEL)); PR=E.DEFAULTS
@@ -27,7 +28,7 @@ def score(par,um,z,lab=None):
         if best is None or r['F']>best['F']: best=r
     return best or dict(P=0,R=0,F=0,F15=0,ratio=1,len=0,hlen=0,cell=0)
 if __name__=='__main__':
-    S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; O={}
+    S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; O={}
     for c in S['tune']+S['rtune']:
         if Q[c]<.9: continue
         t=time.time(); z=load(c); nd=select(z); o,pp,U,r=clean(z,nd,lambda o,pp:rad(c,z,o,pp)); s=score(pp,U,z,z['lab'][o]); O[c]=s; print(c,'cells',len(z['body']),' '.join('%s %.2f'%(k,s[k]) for k in('P','R','F','F15','ratio')),'len %d/%d r %.2f'%(s['len'],s['hlen'],np.median(r)),round(time.time()-t),flush=True)

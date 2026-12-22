@@ -1,3 +1,4 @@
+import os
 import json,numpy as np,learn
 from numba import njit
 @njit(cache=True)
@@ -15,7 +16,7 @@ def drop(par,st,um,keep,smin,reach,big):
                 L=H[i]+st[i]; t=tip[i]; r=np.sqrt((um[t,0]-um[q,0])**2+(um[t,1]-um[q,1])**2)
                 o[i]=L>=smin and (r>=reach or L>=big)
     return o
-S=json.load(open('split.json')); A,R=S['tune'],S['rtune']; Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; cs=[c for c in A+R if Q[c]>=.9]; P=np.load('cv2.npz')
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); A,R=S['tune'],S['rtune']; Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; cs=[c for c in A+R if Q[c]>=.9]; P=np.load('cv2.npz')
 def nodes(z,kp,a):
     par=z['par']; k=np.zeros(len(par),bool); m=z['pid']>=0; k[m]=kp[z['pid'][m]]; st=np.where(par>=0,np.linalg.norm(z['um']-z['um'][par],axis=1),0.)
     for _ in range(2): k=drop(par,st,z['um'],k,*a)&(par>=0)

@@ -1,6 +1,7 @@
 """radius measurement + consolidation of parallel paths (prototype)"""
+import os,sys
 import sys,numpy as np; from numba import njit; from scipy import ndimage as ndi; from scipy.spatial import cKDTree
-sys.path.insert(0,'../automatictracer/auto_dendrite'); sys.dont_write_bytecode=True
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); sys.dont_write_bytecode=True
 import adaptive_engine as E
 def direction(par,um,span=2.5):
     """local xy direction: from ~span um upstream"""

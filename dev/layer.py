@@ -1,3 +1,4 @@
+import os
 import json,sys,numpy as np; from axd import *; import h; from scipy.spatial import cKDTree
 def plane(par,um,c,rs,wt=None):
     st=E._steps(par,um); far=np.linalg.norm(um-c,axis=1)>rs+10; w=st*far*(1 if wt is None else wt); k=np.where(w>0)[0]; dz=um[:,2]-c[2]; A=np.c_[(um[:,:2]-c[:2])/100.,np.ones(len(um))]; b=np.zeros(3); v=w[k].copy(); b[2]=np.median(dz[k])
@@ -13,7 +14,7 @@ def junk(par,um,c,rs,ax,p,kind=None):
         q=par[i]; cut[i]=(cut[q] or (fl[i] and S[i]>frac*T[i])) and not ax[i]
     return cut,mid,mad
 if __name__=='__main__':
-    S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; F={r['cell']:r for r in json.load(open('f_auto.json'))}; V=[None,(.3,3,15,.6),(.4,3,15,.6),(.5,3,15,.6),(.4,4,15,.6),(.4,3,15,.8),(.5,2.5,10,.5)]; O={v:{} for v in V}
+    S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; F={r['cell']:r for r in json.load(open('f_auto.json'))}; V=[None,(.3,3,15,.6),(.4,3,15,.6),(.5,3,15,.6),(.4,4,15,.6),(.4,3,15,.8),(.5,2.5,10,.5)]; O={v:{} for v in V}
     for c in S['tune']+S['rtune']:
         if Q[c]<.9 or not F[c].get('file'): continue
         pr,x,a=tree(F[c]['file']); p,q,_,sp=swc(c); ps=np.c_[[E.smooth_tree(q,p[:,j],2) for j in range(3)]].T; e=(q>=0)&(np.linalg.norm(p-p[q],axis=1)<8); G=h.dens(ps[e],ps[q[e]]); ax=a[:,1]==2; R=a[0,5]+4; G2=G[np.linalg.norm(G-x[0],axis=1)>R]; tg=cKDTree(G)

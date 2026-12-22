@@ -1,4 +1,4 @@
-import sys,os,json,numpy as np,contextlib,io; sys.path.insert(0,'../automatictracer/auto_dendrite')
+import sys,os,json,numpy as np,contextlib,io; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite'))
 import ovf,h,e2e,auto_dendrite as A,adaptive_engine as E; from common import *; from scipy.spatial import cKDTree
 for c in ['032615Bc6','061417Bc3','081716Bc2']:
     p,q,sp,im,st,d,k,v,sd=ovf.load(c); S=np.array(sp); um=lambda i:np.stack(np.unravel_index(np.array(i),im.shape)[::-1],1)*S

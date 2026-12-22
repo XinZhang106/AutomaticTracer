@@ -1,5 +1,6 @@
+import os
 import json,sys,numpy as np,pickle; import ev4; from ev4 import *; from layer import plane
-S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[None]+[(a,b,t) for a,b in((.3,3),(.5,3)) for t in(.6,.7,.8,.9)]; O={v:{} for v in V}
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[None]+[(a,b,t) for a,b in((.3,3),(.5,3)) for t in(.6,.7,.8,.9)]; O={v:{} for v in V}
 for c in G:
     z=load(c); X,pid,L,pp0=E.piece_features(z['par'],z['um'],z['F'],8.); pr=E.predict(X,MODEL); pn=np.where(pid>=0,pr[np.maximum(pid,0)],1.); o,pp,U,r=clean(z,select(z,.4),lambda o,q,z=z,c=c:rad(c,z,o,q) if False else RR(o,q)) if False else (None,)*4
     im=img(c); sp=z['sp']; s3=(sp[2],sp[1],sp[0]); a=E.flatten_background(im); sm=ndi.gaussian_filter(a,[.5/s3[0],.2/s3[1],.2/s3[2]])

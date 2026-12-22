@@ -1,4 +1,5 @@
-import sys,glob,numpy as np,inspect; sys.path.insert(0,'../automatictracer/auto_dendrite'); import adaptive_engine as E,swcheck,tifffile,e2e
+import os,sys
+import sys,glob,numpy as np,inspect; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); import adaptive_engine as E,swcheck,tifffile,e2e
 from common import *
 src=inspect.getsource(E.find_axon).replace("    if not ok.any():","    global DBG; DBG=dict(depth=depth,edge=edge,H=H,single=single,straight=straight,mean=mean,mid=mid,b=np.zeros(2),um=um,tip=tip)\n    if not ok.any():",1); exec(src,E.__dict__)
 def tree(fn):

@@ -1,6 +1,7 @@
-import json,sys,numpy as np,cv2; sys.path.insert(0,'../automatictracer/auto_dendrite')
+import os,sys
+import json,sys,numpy as np,cv2; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite'))
 import h,ovf; from common import *; from scipy.spatial import cKDTree; from scipy import ndimage as ndi; from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components
-Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; R={r['cell']:r for f in('test2_ad_a.json','test2_ad_r.json') for r in json.load(open(f))}
+Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; R={r['cell']:r for f in('test2_ad_a.json','test2_ad_r.json') for r in json.load(open(f))}
 cs=[c for c in R if Q[c]>=.9 and R[c].get('others',0)==0]; out=[]
 for c in cs:
     p,q,sp,im,st,d,k,v,sd=ovf.load(c); S=np.array(sp); um=lambda i:np.stack(np.unravel_index(np.array(i),im.shape)[::-1],1)*S

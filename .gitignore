@@ -2,3 +2,9 @@ __pycache__/
 *.pyc
 *.nbi
 *.nbc
+dev/e2e/
+dev/cand/
+dev/acand/
+dev/atree/
+dev/new_test.json
+.venv/

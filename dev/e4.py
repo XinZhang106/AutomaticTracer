@@ -1,9 +1,13 @@
 """full program -> SWC -> score. usage: e4.py mode(auto|hand) cells_or_split out.json"""
-import sys,os,json,time,resource,contextlib,io,signal,glob,numpy as np
-sys.path.insert(0,'../automatictracer/auto_dendrite'); sys.dont_write_bytecode=True
+import sys,os,json,time,contextlib,io,signal,glob,numpy as np
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); sys.dont_write_bytecode=True
 import h,e2e,swcheck; from t2 import prep; from common import *; from scipy.spatial import cKDTree
+def splits():
+    H=os.path.dirname(os.path.abspath(__file__)); S=json.load(open(os.path.join(H,'split.json'))); n=os.path.join(H,'new_test.json')
+    if os.path.exists(n): S.update(json.load(open(n)))
+    return S
 def f(a):
-    mode,c=a; t=time.time(); signal.signal(signal.SIGALRM,lambda *_:(_ for _ in ()).throw(TimeoutError('over 400 s'))); signal.alarm(400)
+    mode,c=a; t=time.time(); limit(400)
     try:
         import auto_dendrite as A, adaptive_engine as E
         p,q,sp,im,st,d=prep(c); del im; D=f'e2e/{mode}4'; os.makedirs(D,exist_ok=True); [os.remove(x) for x in glob.glob(f'{D}/{c}_auto*')]; sf=None
@@ -20,15 +24,15 @@ def f(a):
             if best is None or r['F']>best['F']: best=r
         r=best; r.update(valid=bool(valid),n=len(fs)); r={k:(float(v) if isinstance(v,np.floating) else v) for k,v in r.items()}
     except Exception as ex: r=dict(P=0.,R=0.,F=0.,F15=0.,F10=0.,ratio=1.,axon=0.,rmed=0.,valid=False,n=0,err=repr(ex)[:160])
-    r.update(cell=c,s=round(time.time()-t),gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6,1)); return r
+    r.update(cell=c,s=round(time.time()-t),gb=peak_gb()); return r
 def summ(o,Q,S,keys=('tune','rtune')):
     for n in keys:
-        for lab,cs in (('good',[c for c in S[n] if c in o and Q[c]>=.9]),('all',[c for c in S[n] if c in o])):
+        for lab,cs in (('good',[c for c in S.get(n,[n]) if c in o and Q.get(c,0)>=.9]),('all',[c for c in S.get(n,[n]) if c in o])):
             if cs: print(n,lab,len(cs),' '.join('%s %.3f'%(k,np.mean([o[c][k] for c in cs])) for k in('P','R','F','F15','F10','ratio')),'medF %.3f'%np.median([o[c]['F'] for c in cs]),'valid',sum(o[c]['valid'] for c in cs),'axons',[(c,round(o[c]['axon'])) for c in cs if o[c]['axon']>0])
 if __name__=='__main__':
     from concurrent.futures import ProcessPoolExecutor
-    mode,sp,out=sys.argv[1:4]; S=json.load(open('split.json')); cs=sum([S[k] if k in S else [k] for k in sp.split(',')],[]); o={r['cell']:r for r in json.load(open(out))} if os.path.exists(out) else {}
-    with ProcessPoolExecutor(2,max_tasks_per_child=1) as ex:
+    mode,sp,out=sys.argv[1:4]; S=splits(); cs=sum([S[k] if k in S else [k] for k in sp.split(',')],[]); o={r['cell']:r for r in json.load(open(out))} if os.path.exists(out) else {}
+    with ProcessPoolExecutor(int(os.environ.get('TRACER_JOBS','2')),max_tasks_per_child=1) as ex:
         for r in ex.map(f,[(mode,c) for c in cs if c not in o]):
             o[r['cell']]=r; json.dump(list(o.values()),open(out,'w')); print('{cell} P {P:.2f} R {R:.2f} F {F:.3f} F1.5 {F15:.2f} ratio {ratio:.2f} axon {axon:.0f} r {rmed:.2f} cells {n} valid {valid} {s}s {gb}GB'.format(**r),r.get('err',''),flush=True)
-    summ(o,{r['cell']:r['visible'] for r in json.load(open('qc.json'))},S,sp.split(','))
+    summ(o,{r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))},S,sp.split(','))

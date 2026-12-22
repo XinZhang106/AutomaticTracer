@@ -3,7 +3,25 @@
 **Read this part first. It covers v0.4.0 (branch `claude/amacrine-support`). The v0.2.1 notes follow unchanged from "v0.2.1 handoff" on;
 they describe `--engine classic`, which is still included and unchanged.**
 
-Written 2026-12-22 by Claude (Opus 5.6) with Greg Schwartz.
+Written 2026-12-22 by Claude (Opus 5.6) with Greg Schwartz. Last checked 2026-12-22, afternoon: up to date with Xin's commit c711177
+(PyCharm project files and a quote style in the IDE block; no change to the algorithm). `main` is still v0.2.1.
+
+## Start here (next session, on a machine with fast server access)
+
+1. `git clone -b claude/amacrine-support https://github.com/XinZhang106/AutomaticTracer`, then `pip install -r auto_dendrite/requirements.txt`.
+   Work on this branch. Do not push to `main`; Greg and Xin review first. Fetch before pushing, because Xin also commits to this branch.
+2. Set `TRACER_SHARE` to the SchwartzLab share (see `dev/README.md`). Treat the share as read-only.
+3. Check the setup: `cd dev`, `python e4.py auto 033116Ac2,062723Ac3 check.json` should give F1 0.949 and 0.936.
+4. **First job: a clean test.** `python pick_new.py 30 20 1`, then `qc.py` and `e4.py` as in `dev/README.md`. Report these numbers before changing anything.
+5. **Second job: Xin's RGCs c1-c5** (not in the repo; Xin keeps them in `H:\Automatic_tracer\data_sample`). Run both engines on them.
+6. Then section E, in order. Use the new cells for tuning only after step 4 is recorded, and keep some untouched.
+
+What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
+in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
+Unpublished example images may go in the repo (Greg, 2026-12-22).
+
+A GPU is not used by the current method. More CPU cores help (`TRACER_JOBS`). A GPU would only matter for a new approach, such as a 3D segmentation
+network trained on the ~350 human traces, which could be compared with these numbers.
 
 ## A. What it does now
 
@@ -119,7 +137,7 @@ to hand starters (no change), cutting steep climbs in depth (loses real dendrite
 
 ## F. To continue
 
-Scripts and how to use them: `dev/README.md`. No GPU is needed.
+See "Start here" at the top and `dev/README.md`. Recorded scores: `dev/results/`.
 
 ---
 

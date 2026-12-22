@@ -1,10 +1,25 @@
 # Development scripts (v0.3, v0.4)
 
-Research code used to build, train and test the adaptive engine. Kept for reproducibility, not polished: paths are hard-coded
-to the cloud workspace (`common.py: B` = image root, `/home/claude/...` elsewhere). The released code is in `auto_dendrite/`.
+Research code used to build, train and test the adaptive engine; not polished. The released code is in `auto_dendrite/`.
+Run everything from this folder.
+
+**Where the images are:** set one environment variable
+- `TRACER_SHARE` = the SchwartzLab share (Mac `/Volumes/SchwartzLab`; on Windows its drive letter or UNC path). Expects `dAC_images/done` and `Archive/Images/{Confocal,2P}` in it.
+- or `TRACER_DATA` = a local copy with subfolders `done`, `Confocal`, `2P`.
+
+`TRACER_JOBS` = cells run at the same time (default 2). Allow up to 6 GB RAM each.
+
+**Fresh test:** `python pick_new.py 30 20 1` (unused cells, chosen before any result is seen), `python qc.py newac,newrgc`, `python e4.py auto newac,newrgc new_auto.json`.
+
+**Regression check after a change:** `python e4.py auto rtune,tune out.json`, compare with `results/v0.4.0_no_starter.json`. e4 skips cells already in the output file: use a new file name.
+
+Checked on Linux from a fresh copy (`qc.py`, `e4.py`, `pick_new.py`, `view4.py`). Windows and macOS are not tested; on Windows there is no per-cell time limit and no RAM figure.
+The older v0.3 scripts (`build.py`, `train*.py`, `core.py`, ...) expect cached files (`cand/`, `acand/`, `cv*.npz`) that are not in the repo; the scripts recreate them.
 
 | File | Purpose |
 |---|---|
+| `pick_new.py` | list unused cells on the server and draw a fresh test set |
+| `results/`, `qc.json` | recorded scores (v0.4.0, and v0.2.1 on the test cells); image quality per cell |
 | `split.json` | tuning / held-out cells (`tune`, `test` = amacrine; `rtune`, `rtest` = RGC) |
 | `common.py`, `h.py`, `t2.py` | load images and human traces, derive a starter from a human trace, score |
 | `core.py`, `multi.py`, `learn.py` | prototype of what became `adaptive_engine.py` (candidates, other somata, features) |

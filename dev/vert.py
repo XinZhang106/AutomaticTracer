@@ -1,3 +1,4 @@
+import os
 import json,sys,numpy as np; import ev4; from ev4 import *; from numba import njit
 def climb(par,um,far,rise,run,sub):
     """True for nodes below a steep climb whose subtree is short"""
@@ -17,7 +18,7 @@ def climb(par,um,far,rise,run,sub):
             u=par[u]
     return cut
 if __name__=='__main__':
-    S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[None,(4,1.5,50),(4,2.5,50),(3,1.5,50),(3,2.,80),(5,2.5,100),(4,2,150)]; O={v:{} for v in V}
+    S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[None,(4,1.5,50),(4,2.5,50),(3,1.5,50),(3,2.,80),(5,2.5,100),(4,2,150)]; O={v:{} for v in V}
     for c in G:
         z=load(c); im=img(c); sp=z['sp']; s3=(sp[2],sp[1],sp[0]); a=E.flatten_background(im); sm=ndi.gaussian_filter(a,[.5/s3[0],.2/s3[1],.2/s3[2]])
         def ro(o,pp): U=z['um'][o]; r=np.clip(E.smooth_tree(pp,E.half_width(sm,U,E.direction_xy(pp,U),s3,5.),6),.15,5.); r[pp<0]=.3; return r

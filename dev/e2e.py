@@ -1,8 +1,8 @@
 """end-to-end through files: write starter.traces, run the released script, read the output, score. usage: engine split out.json"""
-import sys,os,json,time,resource,contextlib,io,signal,numpy as np
-sys.path.insert(0,'/home/claude/automatictracer/auto_dendrite'); sys.dont_write_bytecode=True
+import sys,os,json,time,contextlib,io,signal,numpy as np
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite')); sys.dont_write_bytecode=True
 import h; from t2 import prep; from common import *; from scipy.spatial import cKDTree
-def fn(c): return (f'{B}/{WH[c]}/{c}/{c}'+('_cell.tif' if WH[c]=='Confocal' else '.tif')) if c in WH else f'{B}/done/{c}/{c}_cell.tif'
+def fn(c): return image_file(c)
 def write_starter(f,st):
     import gzip; o=['<?xml version="1.0" encoding="UTF-8"?>','<tracings>','<samplespacing x="%r" y="%r" z="%r" units="um"/>'%st['spacing'],'<imagesize width="%d" height="%d" depth="%d"/>'%st['size']]
     for q in st['paths']:
@@ -12,7 +12,7 @@ def score_file(out,p,q,d,sp,cap):
     import auto_dendrite as A
     T=A.read_traces(out); S=np.array(sp); sd=[x for x in T['paths'] if x['swctype']!='1']; return T,sd
 def f(a):
-    eng,c=a; t=time.time(); signal.signal(signal.SIGALRM,lambda *_:(_ for _ in ()).throw(TimeoutError('over 300 s'))); signal.alarm(300)
+    eng,c=a; t=time.time(); limit(300)
     try:
         import auto_dendrite as A
         p,q,sp,im,st,d=prep(c); D=f'e2e/{eng}'; os.makedirs(D,exist_ok=True); sf=f'{D}/{c}_starter.traces'; write_starter(sf,st); out=f'{D}/{c}_auto.traces'
@@ -26,10 +26,10 @@ def f(a):
         P15=(da<=1.5).mean();R15=(dg<=1.5).mean(); r=dict(P=P,R=R,F=2*P*R/max(P+R,1e-9),P15=P15,R15=R15,Lauto=len(AA)*.5,Lhum=len(Gn)*.5,others=b.getvalue().count('other bright'))
         r={k:float(v) for k,v in r.items()}
     except Exception as ex: r=dict(P=0.,R=0.,F=0.,P15=0.,R15=0.,err=repr(ex)[:120])
-    r.update(cell=c,s=round(time.time()-t),gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6,1)); return r
+    r.update(cell=c,s=round(time.time()-t),gb=peak_gb()); return r
 if __name__=='__main__':
     from concurrent.futures import ProcessPoolExecutor
-    eng,sp,out=sys.argv[1:4]; S=json.load(open('split.json')); cs=S[sp] if sp in S else sp.split(','); done={r['cell']:r for r in json.load(open(out))} if os.path.exists(out) else {}
+    eng,sp,out=sys.argv[1:4]; S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); cs=S[sp] if sp in S else sp.split(','); done={r['cell']:r for r in json.load(open(out))} if os.path.exists(out) else {}
     with ProcessPoolExecutor(2,max_tasks_per_child=1) as ex:
         for r in ex.map(f,[(eng,c) for c in cs if c not in done]):
             done[r['cell']]=r; json.dump(list(done.values()),open(out,'w')); print(eng,'{cell} P {P:.3f} R {R:.3f} F {F:.3f} {s}s {gb}GB'.format(**r),r.get('err',''),flush=True)

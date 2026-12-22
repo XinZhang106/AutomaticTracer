@@ -1,4 +1,5 @@
-import json,sys,numpy as np,cv2; sys.path.insert(0,'../automatictracer/auto_dendrite')
+import os,sys
+import json,sys,numpy as np,cv2; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite'))
 import h,ovf; from common import *; from scipy.spatial import cKDTree
 def panel(c,cen,half=28,dz=8,px=440,lab=''):
     p,q,sp,im,st,d,k,v,sd=ovf.load(c); S=np.array(sp); um=lambda i:np.stack(np.unravel_index(np.array(i),im.shape)[::-1],1)*S

@@ -1,3 +1,4 @@
+import os
 import sys,json,time,numpy as np; import post; E=post.E
 from scipy import ndimage as ndi; from skimage.feature import peak_local_max; from skimage.segmentation import watershed
 def grid(sm,sp,g=.8):
@@ -32,7 +33,7 @@ if __name__=='__main__':
     global f
     def f(c):
         p,q,sp,im,st,d=prep(c); s3=(sp[2],sp[1],sp[0]); a=E.flatten_background(im); sm=ndi.gaussian_filter(a,[1/s3[0],.45/s3[1],.45/s3[2]]); o,ref=find(sm,s3); rt=p[int(np.argmin(d))]; return c,rt,o
-    S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; cs=S['tune']+S['rtune']
+    S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; cs=S['tune']+S['rtune']
     with ProcessPoolExecutor(2) as ex:
         for c,rt,o in ex.map(f,cs):
             D=[float(np.linalg.norm(np.array(x['xyz'])-rt)) for x in o]; j=int(np.argmin(D)) if D else -1

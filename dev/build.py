@@ -10,6 +10,6 @@ def f(c):
     return f"{c} {time.time()-t:.0f}s n {len(C['par'])} P {r['P']:.3f} R {r['R']:.3f} T/I {C['T']/C['I']:.3f} fg {C['fgfrac']:.4f}"
   except Exception as e: return c+' ERR '+repr(e)[:200]
 if __name__=='__main__':
-  S=json.load(open('split.json')); 
+  S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); 
   with ProcessPoolExecutor(2,max_tasks_per_child=1) as ex:
     for r in ex.map(f,sum([S[k] for k in sys.argv[1].split(',')],[])): print(r,flush=True)

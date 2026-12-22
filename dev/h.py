@@ -1,5 +1,5 @@
 """Harness: build a starter from a human trace, run a tracer module, score. usage: h.py module split out.json [json params]"""
-import sys,json,time,importlib.util,resource,os,contextlib,io
+import sys,json,time,importlib.util,os,contextlib,io
 from common import *
 from common import root
 from scipy.spatial import cKDTree
@@ -53,9 +53,7 @@ def load(mod):
     sys.dont_write_bytecode=True; sys.path.insert(0,os.path.dirname(os.path.abspath(mod))); return importlib.import_module(os.path.basename(mod)[:-3])
 def runcell(a):
     mod,c,prm,save=a; t=time.time()
-    import signal
-    def al(*_): raise TimeoutError('over time limit')
-    signal.signal(signal.SIGALRM,al); signal.alarm(int(os.environ.get('LIM','240')))
+    limit(int(os.environ.get('LIM','240')))
     try:
         m=load(mod); p,q,_,sp=swc(c); im=img(c); st,d=starter_from(p,q,sp,im.shape[::-1],root(c,p,q))
         P=dict(m.DEFAULTS); P.update(prm); P['spacing']=(sp[2],sp[1],sp[0])
@@ -66,8 +64,8 @@ def runcell(a):
         r=evaluate(par,T['seedset'],T['shape'],sp,p,q,d,T['capsule'])
         if save: np.savez_compressed(f'{save}/{c}.npz',k=np.array(list(par.keys()),np.int64),v=np.array(list(par.values()),np.int64),seeds=np.array(sorted(T['seedset']),np.int64),shape=T['shape'])
     except Exception as e: r=dict(P=0,R=0,F=0,Fall=0,P15=0,R15=0,err=repr(e)[:160])
-    r.update(cell=c,s=round(time.time()-t),gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6,1)); return r
-SPL=json.load(open('/home/claude/work/split.json'))
+    r.update(cell=c,s=round(time.time()-t),gb=peak_gb()); return r
+SPL=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json')))
 def go(mod,split,out,prm={},save=None,quiet=False,nw=2):
     from concurrent.futures import ProcessPoolExecutor
     cs=SPL[split] if isinstance(split,str) else split; res=[]

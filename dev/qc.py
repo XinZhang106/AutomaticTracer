@@ -1,5 +1,5 @@
 import json,sys,numpy as np,os
-sys.path.insert(0,'../automatictracer/auto_dendrite')
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','auto_dendrite'))
 from common import *; from t2 import prep; import adaptive_engine as E; from scipy import ndimage as ndi
 from concurrent.futures import ProcessPoolExecutor
 def f(c):
@@ -15,7 +15,9 @@ def f(c):
     con=float(np.median((on-bg)/(np.abs(on)+np.abs(bg)+1e-6))); cnr=float(np.median((on-bg)/noise)); vis=float(np.mean(on>bg+3*noise))
     return dict(cell=c,starter_in_soma=ins,contrast=con,cnr=cnr,visible=vis,depth=float(np.median(on-bg)/max(np.median(np.maximum(g(z,0,0),g(-z,0,0))-bg),1e-6)))
 if __name__=='__main__':
-    S=json.load(open('split.json')); 
-    with ProcessPoolExecutor(2,max_tasks_per_child=4) as ex: o=list(ex.map(f,S['tune']+S['rtune']+S['test']+S['rtest']))
-    json.dump(o,open('qc.json','w')); cv=json.load(open('cv2.json')); te={r['cell']:r for f in ('test_ad_a.json','test_ad_r.json') for r in json.load(open(f))}
-    for r in o: k=r['cell']; print(k,'inSoma %.2f contrast %.2f cnr %.1f visible %.2f depth %.1f'%(r['starter_in_soma'],r['contrast'],r['cnr'],r['visible'],r['depth']),'F %.2f'%(cv[k]['F'] if k in cv else te[k]['F']),'tune' if k in cv else 'TEST')
+    # usage: python qc.py [split or cell names, comma separated]; results are added to qc.json
+    import e4; S=e4.splits(); H=os.path.dirname(os.path.abspath(__file__)); F=os.path.join(H,'qc.json'); Q={r['cell']:r for r in json.load(open(F))} if os.path.exists(F) else {}
+    cs=sum([S.get(k,[k]) for k in (sys.argv[1] if len(sys.argv)>1 else 'tune,rtune,test,rtest').split(',')],[])
+    with ProcessPoolExecutor(int(os.environ.get('TRACER_JOBS','2')),max_tasks_per_child=4) as ex:
+        for r in ex.map(f,cs): Q[r['cell']]=r; print(r['cell'],'visible %.2f'%r['visible'],flush=True)
+    json.dump(list(Q.values()),open(F,'w'))

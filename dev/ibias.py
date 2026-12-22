@@ -1,5 +1,6 @@
+import os
 import json,sys,numpy as np; import ev4; from ev4 import *
-S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[('as is',.4),('fixed',.4),('fixed',.3),('fixed',.35)]; O={v:{} for v in V}
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; G=[c for c in S['tune']+S['rtune'] if Q[c]>=.9 and c!='021924Ac3']; V=[('as is',.4),('fixed',.4),('fixed',.3),('fixed',.35)]; O={v:{} for v in V}
 for c in G:
     z=load(c); par,um=z['par'],z['um']; st=E._steps(par,um); T=st.copy()
     for i in range(len(par)-1,-1,-1):

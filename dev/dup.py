@@ -1,6 +1,6 @@
 import json,sys,time,numpy as np,post,learn,sh,sp,h
 from common import *; from t2 import prep; from scipy.spatial import cKDTree
-E=post.E; P=np.load('cv2.npz'); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; S=json.load(open('split.json'))
+E=post.E; P=np.load('cv2.npz'); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json')))
 def sel(c):
     z=learn.loadc(c); pid=z['pid']; m=pid>=0; n=len(z['L']); pr=P[c].copy(); kp=learn.dp(pr,z['L'],z['pp'],.4); nk=np.zeros(len(pid),bool); nk[m]=kp[pid[m]]; s=sh.shadow(z['um'],z['F'],nk,1.5,5,1.5); share=np.bincount(pid[m],s[m],n)/np.bincount(pid[m],minlength=n)
     pr=np.where(share>.5,np.minimum(pr,.1),pr); kp=learn.dp(pr,z['L'],z['pp'],.4); return z,sp.nodes(z,kp,(6,5,25))

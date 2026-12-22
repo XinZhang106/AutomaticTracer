@@ -1,7 +1,7 @@
 import json,sys,time,warnings,numpy as np; warnings.filterwarnings('ignore'); import os
 from ev4 import *; import axon as AXP
 from sklearn.neural_network import MLPClassifier; from sklearn.preprocessing import StandardScaler; from sklearn.pipeline import make_pipeline
-S=json.load(open('split.json')); Q={r['cell']:r['visible'] for r in json.load(open('qc.json'))}; cs=[c for c in S['tune']+S['rtune'] if Q[c]>=.85 and c not in('021924Ac3','061225Ac2')]
+S=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'split.json'))); Q={r['cell']:r['visible'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'qc.json')))}; cs=[c for c in S['tune']+S['rtune'] if Q[c]>=.85 and c not in('021924Ac3','061225Ac2')]
 def get(c):
     z=load(c); par,um=z['par'],z['um']; X,pid,L,pp=E.piece_features(par,um,z['F'],8.); p,q=z['p'],z['q']; e=(q>=0)&(np.linalg.norm(p-p[q],axis=1)<8); G=h.dens(p[e],p[q[e]]); k=np.where(pid>=0)[0]; d=cKDTree(G).query(um[k])[0]; y=np.bincount(pid[k],d<=2,len(L))/np.bincount(pid[k],minlength=len(L)); lab=np.zeros(len(L),int); lab[pid[k]]=z['lab'][k]
     # cell the human traced = label holding most matched length
