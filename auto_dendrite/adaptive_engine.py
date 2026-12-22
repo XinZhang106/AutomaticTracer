@@ -1,4 +1,4 @@
-"""adaptive_engine.py -- tracing engine of auto_dendrite v0.3 (no fixed intensity thresholds)
+"""adaptive_engine.py -- tracing engine of auto_dendrite v0.4 (no fixed intensity thresholds)
 
     1. ridge filter (thin bright lines at three widths) instead of raw brightness
     2. detection threshold set per image (ridge quantile / noise / starter brightness)
@@ -35,6 +35,14 @@ DEFAULTS = dict(
     # soma / other cells
     soma_r_um=15.0, soma_open_um=2.0, soma_tip_um=3.0,
     find_other_cells=True, other_rel=0.35, other_min_r_um=3.0, other_max=4,
+    auto_core_min=0.75, auto_elong_max=4.0,              # automatic start: soma at least this bright (vs the brightest), not elongated
+    # one line per process
+    merge_pad_um=0.6, merge_z=1.6, merge_z_min_um=2.0, merge_gap_um=1.5,
+    # radius
+    radius_max_um=5.0, radius_min_um=0.15, radius_smooth=6, blur_z_sigma_um=0.8, smooth_xyz=2,
+    soma_level_prob=0.6,
+    # automatic axon (skipped if the starter contains an axon)
+    find_axon=True, axon_min_um=50.0, axon_edge_um=6.0, axon_start_um=75.0, axon_level_um=3.0, axon_above_um=5.0,
     # axons drawn in the starter
     axon_r_um=1.5, axon_penalty=10.0, axon_run_um=10.0, axon_zone_um=2.5,
 )
@@ -112,23 +120,23 @@ def soma_mask(sm, soma_vox, p):
     return out
 
 
-def find_other_somata(sm, soma_voxs, p, grid=0.8):
-    """other bright compact bodies (neighbouring filled cells, pipette). Works on a coarse ~0.8 um grid."""
+def find_bodies(sm, p, ref=None, grid=0.8):
+    """bright bodies thicker than a dendrite, on a coarse ~0.8 um grid. ref: brightness of a filled soma (default: the
+    brightest thick thing in the image). Returns (list of bodies, label image, zoom, grid spacing, coarse image)"""
     sp = np.array(p['spacing']); f = np.minimum(sp / grid, 1.0)
     f = np.maximum(1, np.round(np.array(sm.shape) * f)) / np.array(sm.shape)
     s = ndi.zoom(ndi.uniform_filter(sm, np.maximum(1, np.round(1 / f)).astype(int)), f, order=1)
-    sh = np.array(s.shape); g3 = sp * np.array(sm.shape) / sh; lines = []; ref = []
-    for v in soma_voxs:
-        w = np.clip(np.round(v * f).astype(int), 0, sh - 1); lines.append(w); e = np.ceil(8 / g3).astype(int)
-        ref.append(np.percentile(s[tuple(slice(a, b) for a, b in zip(np.maximum(w.min(0) - e, 0), w.max(0) + e + 1))], 99.5))
-    m = ndi.binary_opening(np.pad(s > p['other_rel'] * min(ref), 3, mode='edge'), _ellipsoid((2.0,) * 3, g3))[3:-3, 3:-3, 3:-3]
+    g3 = sp * np.array(sm.shape) / np.array(s.shape); core = ndi.gaussian_filter(s, 2.0 / g3)
+    top = float(core.max()); ref = top if ref is None else ref(s, f, g3)
+    m = ndi.binary_opening(np.pad(s > p['other_rel'] * ref, 3, mode='edge'), _ellipsoid((2.0,) * 3, g3))[3:-3, 3:-3, 3:-3]
     ed = ndi.distance_transform_edt(np.pad(m, 1, mode='edge'), sampling=g3)[1:-1, 1:-1, 1:-1]
     pk = peak_local_max(ndi.gaussian_filter(ed, .8), min_distance=max(1, int(4 / g3.mean())),
                         threshold_abs=.8 * p['other_min_r_um'], exclude_border=False, labels=m.astype(int))
+    L = np.zeros(s.shape, int); out = []
     if len(pk) == 0:
-        return []
-    mk = np.zeros(s.shape, int); mk[tuple(pk.T)] = np.arange(1, len(pk) + 1)
-    L = watershed(-ed, mk, mask=m); n = len(pk); R = np.array([0] + [ed[tuple(q)] for q in pk]); root = list(range(n + 1))
+        return out, L, f, g3, ref
+    L[tuple(pk.T)] = np.arange(1, len(pk) + 1); L = watershed(-ed, L, mask=m)
+    n = len(pk); R = np.array([0] + [ed[tuple(q)] for q in pk]); root = list(range(n + 1))
 
     def find(a):
         while root[a] != a:
@@ -143,19 +151,55 @@ def find_other_somata(sm, soma_voxs, p, grid=0.8):
     for (i, j), t in neck.items():
         if t > .78 * min(R[i], R[j]):
             root[find(i)] = find(j)
-    M = np.array([find(i) for i in range(n + 1)]); L = M[L]; own = set()
+    M = np.array([find(i) for i in range(n + 1)]); L = M[L]
+    for i in np.unique(L):
+        if i == 0:
+            continue
+        w = np.argwhere(L == i); xyz = tuple(float(v) for v in ((w.mean(0) + .5) * g3 - .5 * sp)[::-1])
+        ev = np.sqrt(np.linalg.eigvalsh(np.cov((w * g3).T) + np.eye(3) * .1)) if len(w) > 3 else np.ones(3)
+        out.append(dict(id=int(i), xyz_um=xyz, r_um=float(max(R[j] for j in range(1, n + 1) if M[j] == i)),
+                        bright=float(np.median(s[L == i])) / ref, core=float(core[L == i].max()) / top, elong=float(ev[2] / ev[1])))
+    return out, L, f, g3, ref
+
+
+def _full(mask, shape, f):
+    ix = [np.minimum((np.arange(a) + .5) * k, b - 1).astype(int) for a, k, b in zip(shape, f, mask.shape)]
+    return mask[np.ix_(*ix)]
+
+
+def find_other_somata(sm, soma_voxs, p):
+    """other bright compact bodies (neighbouring filled cells, pipette) when the traced somata are known"""
+    lines = []
+
+    def ref(s, f, g3):
+        v = []
+        for q in soma_voxs:
+            w = np.clip(np.round(q * f).astype(int), 0, np.array(s.shape) - 1); lines.append(w); e = np.ceil(8 / g3).astype(int)
+            v.append(np.percentile(s[tuple(slice(a, b) for a, b in zip(np.maximum(w.min(0) - e, 0), w.max(0) + e + 1))], 99.5))
+        return min(v)
+    B, L, f, _, _ = find_bodies(sm, p, ref); own = set()
     for w in lines:
         l = L[tuple(w.T)]; l = l[l > 0]
         if len(l):
             own.add(int(np.bincount(l).argmax()))
-    rad = {i: max(R[j] for j in range(1, n + 1) if M[j] == i) for i in np.unique(L) if i > 0}
-    ids = [i for i in rad if i not in own and rad[i] >= p['other_min_r_um']]
-    ids = [i for i in ids if np.median(s[L == i]) >= .5 * min(ref)]
-    if len(ids) > p['other_max']:                         # labelled background cells, not neighbouring filled cells
+    B = [b for b in B if b['id'] not in own and b['r_um'] >= p['other_min_r_um'] and b['bright'] >= .5]
+    if len(B) > p['other_max']:                           # labelled background cells, not neighbouring filled cells
         return []
-    ix = [np.minimum((np.arange(a) + .5) * k, b - 1).astype(int) for a, k, b in zip(sm.shape, f, s.shape)]
-    return [dict(mask=(L == i)[np.ix_(*ix)], r_um=float(rad[i]),
-                 xyz_um=tuple(float(np.mean(t) * x) for t, x in zip(np.nonzero(L == i), g3))[::-1]) for i in ids]
+    return [dict(mask=_full(L == b['id'], sm.shape, f), r_um=b['r_um'], xyz_um=b['xyz_um']) for b in B]
+
+
+def find_cells(sm, p):
+    """automatic start: (filled somata, other bright bodies), each with a full-resolution mask"""
+    B, L, f, _, _ = find_bodies(sm, p); B = [b for b in B if b['core'] >= p['auto_core_min']]
+    B.sort(key=lambda b: -b['core'] * min(b['r_um'], 6))
+    som = [b for b in B if b['elong'] <= p['auto_elong_max']] or B[:1]
+    if len(som) > p['other_max']:                         # many labelled cells: keep the large, bright (filled) ones
+        big = max(b['r_um'] for b in som); full = [b for b in som if b['r_um'] >= .75 * big and b['core'] >= .95]
+        som = full if len(som) <= 2 * p['other_max'] and 0 < len(full) <= p['other_max'] else som[:1]
+    rest = [b for b in B if b not in som][:p['other_max']] if len(B) <= 2 * p['other_max'] else []
+    for b in som + rest:
+        b['mask'] = _full(L == b['id'], sm.shape, f)
+    return som, rest
 
 
 # ----------------------------------------------------------------------------- shortest paths and candidate tree
@@ -234,27 +278,54 @@ def _cover(vox, idx, par, order, ok, shape, rz, ry, rx):
 
 
 def candidates(img, cells, axons, p, log=print):
-    """cells: list of (soma paths, dendrite paths). Returns the generous candidate forest with node features."""
+    """cells: list of (soma paths, dendrite paths), or None to find the somata. Returns the generous candidate forest."""
     sp = p['spacing']; shape = img.shape; Y, X = shape[1:]
     a = flatten_background(img); z = ndi.gaussian_filter1d(a, p['sigma_z_um'] / sp[0], axis=0); del a
     R1, R2, R3 = [ridge(z, s, sp) for s in p['scales_um']]; R = np.maximum(R1, R2)
     sm = ndi.gaussian_filter(z, [0, .45 / sp[1], .45 / sp[2]]); del z
     flat = lambda v: (v[:, 0] * Y + v[:, 1]) * X + v[:, 2]
-    seeds, labs, somas = [], [], []; cap = np.zeros(shape, bool)
-    for l, (soma, dend) in enumerate(cells):
-        v = _vox(dend, shape); seeds.append(flat(v)); labs.append(np.full(len(v), l + 1))
-        somas.append(_vox(soma, shape)); cap |= soma_mask(sm, somas[-1], p)
-    own = np.concatenate(seeds); others = []
-    if p['find_other_cells']:
-        for o in find_other_somata(sm, somas, p):
-            m = o.pop('mask'); shell = _dilate(m, 1.0, sp) & ~m; shell.ravel()[own] = False; cap |= m
-            e = np.flatnonzero(shell); others.append(o); seeds.append(e); labs.append(np.full(len(e), 100 + len(others)))
-            log('  other bright body at x,y,z = %.0f, %.0f, %.0f um (radius ~%.0f um): its branches are left out' % (*o['xyz_um'], o['r_um']))
-    seeds = np.concatenate(seeds).astype(np.int64); labs = np.concatenate(labs).astype(np.int16)
+    seeds, labs, somas = [], [], []; cap = np.zeros(shape, bool); body = []
+    auto = cells is None
+    if auto:
+        found, rest = find_cells(sm, p)
+        if not found:
+            raise ValueError('no soma found; draw a starter')
+        blk = np.zeros(shape, bool)
+        for o in found + rest:
+            o['mask'] = _dilate(o['mask'], 0.5, sp); blk |= o['mask']
+        for l, o in enumerate(found + rest):
+            e = np.flatnonzero(_dilate(o['mask'], 1.0, sp) & ~blk); seeds.append(e)
+            labs.append(np.full(len(e), l + 1 if l < len(found) else 101 + l)); cap |= o['mask']
+        body = [dict(xyz_um=o['xyz_um'], r_um=(3 * o['mask'].sum() * np.prod(sp) / (4 * np.pi)) ** (1 / 3)) for o in found]
+        others = [{k: o[k] for k in ('xyz_um', 'r_um')} for o in rest]
+        for o in found:
+            log('  soma found at x,y,z = %.0f, %.0f, %.0f um (radius ~%.0f um)' % (*o['xyz_um'], o['r_um']))
+        for o in others:
+            log('  other bright body (pipette?) at x,y,z = %.0f, %.0f, %.0f um: left out' % o['xyz_um'])
+    else:
+        for l, (soma, dend) in enumerate(cells):
+            v = _vox(dend, shape); seeds.append(flat(v)); labs.append(np.full(len(v), l + 1)); somas.append(_vox(soma, shape))
+            m = soma_mask(sm, somas[-1], p); cap |= m; w = np.argwhere(m)
+            body.append(dict(xyz_um=tuple((w.mean(0) * sp)[::-1]), r_um=(3 * len(w) * np.prod(sp) / (4 * np.pi)) ** (1 / 3)))
+        others = []; own = np.concatenate(seeds)
+        if p['find_other_cells']:
+            for o in find_other_somata(sm, somas, p):
+                m = o.pop('mask'); shell = _dilate(m, 1.0, sp) & ~m; shell.ravel()[own] = False; cap |= m
+                e = np.flatnonzero(shell); others.append(o); seeds.append(e); labs.append(np.full(len(e), 100 + len(others)))
+                log('  other bright body at x,y,z = %.0f, %.0f, %.0f um (radius ~%.0f um): its branches are left out' % (*o['xyz_um'], o['r_um']))
+    seeds = np.concatenate(seeds).astype(np.int64); labs = np.concatenate(labs).astype(np.int16); own = seeds[labs < 100]
 
     # detection threshold for this image
     free = own[~cap.ravel()[own]]; free = free if len(free) > 20 else own
-    I = float(np.median(ndi.maximum_filter(R, size=(1, 3, 3)).ravel()[free]))
+    if auto:                                              # brightness of the primary dendrites: ridges 3-20 um from the soma
+        near = np.zeros(shape, bool)
+        for b in body:
+            c = np.array(b['xyz_um'])[::-1] / sp; e = np.ceil((b['r_um'] + 20) / np.array(sp)).astype(int)
+            near[tuple(slice(max(0, int(u - w)), int(u + w) + 1) for u, w in zip(c, e))] = True
+        near &= ~_dilate(cap, 2.0, sp); v = R[near]; v = v[v > 0]; I = float(np.quantile(v, .985)) if len(v) else 1.
+        del near
+    else:
+        I = float(np.median(ndi.maximum_filter(R, size=(1, 3, 3)).ravel()[free]))
     s = R.ravel()[::max(1, R.size // 2000000)]; nz = s[s != 0]; noise = 0.
     if len(nz) > .3 * len(s):
         med = np.median(nz); neg = nz[nz < med]; noise = 1.4826 * float(np.median(np.abs(neg - med))) if len(neg) else 0.
@@ -282,7 +353,7 @@ def candidates(img, cells, axons, p, log=print):
     L = lambda v: np.log(np.clip(v, .05 * T, None)); r = R.ravel()[g]
     F = np.c_[L(r) - np.log(T), L(r) - np.log(I), L(r) - L(at(clut)), L(sm.ravel()[g]) - L(at(bg)),
               L(R1.ravel()[g]) - L(R2.ravel()[g]), L(R3.ravel()[g]) - L(R2.ravel()[g]), L(r) - L(sm.ravel()[g])].astype(np.float32)
-    return dict(par=pr, vox=g, um=um, lab=lab[k], F=F, shape=shape, capsule=cap, others=others, seeds=own,
+    return dict(par=pr, vox=g, um=um, lab=lab[k], F=F, shape=shape, capsule=cap, others=others, seeds=own, body=body, sm=sm, auto=auto,
                 T=T, I=I, noise=noise)
 
 
@@ -391,31 +462,343 @@ def _in_blur(um, bright, keep, p):
     return out
 
 
+# ----------------------------------------------------------------------------- radius
+@njit(cache=True)
+def _upstream(par, st, span):
+    out = np.arange(len(par))
+    for i in range(len(par)):
+        u = i; s = 0.
+        while par[u] >= 0 and s < span:
+            s += st[u]; u = par[u]
+        out[i] = u
+    return out
+
+
+def direction_xy(par, um, span=2.5):
+    d = um[:, :2] - um[_upstream(par, _steps(par, um), span)][:, :2]; l = np.linalg.norm(d, axis=1)
+    k = np.where((l < .3) & (par >= 0))[0]; first = np.full(len(par), -1); w = np.where(par >= 0)[0]; first[par[w]] = w
+    for i in np.where(l < .3)[0]:                         # start of a branch, or a stretch in depth: look downstream
+        j = first[i]
+        for _ in range(8):
+            if j < 0:
+                break
+            if np.linalg.norm(um[j, :2] - um[i, :2]) > .3:
+                d[i] = um[j, :2] - um[i, :2]; break
+            j = first[j]
+    l = np.linalg.norm(d, axis=1); d[l < 1e-6] = (1, 0)
+    return d / np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None]
+
+
+def half_width(sm, um, d, sp, rmax, step=0.1):
+    """half width at half height of the brightness profile across each node, in the image plane (um)"""
+    t = np.arange(-rmax - 1, rmax + 1 + step / 2, step); nrm = np.c_[-d[:, 1], d[:, 0]]; out = np.zeros(len(um)); c = len(t) // 2
+    ix = np.arange(len(t)); w = int(1.0 / step); size = len(t)
+    for a in range(0, len(um), 20000):
+        u, m, e = um[a:a + 20000], nrm[a:a + 20000], d[a:a + 20000]; P = 0; r = np.arange(len(u))
+        for s in (-.6, 0, .6):                            # mean of three profiles along the process
+            P = P + ndi.map_coordinates(sm, [np.repeat(u[:, 2:3] / sp[0], size, 1), (u[:, 1:2] + m[:, 1:2] * t + e[:, 1:2] * s) / sp[1],
+                                             (u[:, 0:1] + m[:, 0:1] * t + e[:, 0:1] * s) / sp[2]], order=1, mode='nearest') / 3
+        j = c - w + np.argmax(P[:, c - w:c + w + 1], 1); pk = P[r, j]
+        bg = np.minimum(np.minimum(np.percentile(P[:, :c], 20, axis=1), np.percentile(P[:, c + 1:], 20, axis=1)), pk)
+        h = bg + .5 * (pk - bg); low = P < h[:, None]; side = []
+        for k, sg in ((np.where(low & (ix > j[:, None]), ix, 10 ** 6).min(1), 1), (np.where(low & (ix < j[:, None]), ix, -10 ** 6).max(1), -1)):
+            ok = np.abs(k) < 10 ** 5; kk = np.clip(k, 1, size - 2); lo, hi = P[r, kk], P[r, kk - sg]
+            side.append(np.where(ok, (np.abs(k - j) - np.clip((h - lo) / np.maximum(hi - lo, 1e-9), 0, 1)) * step, np.inf))
+        out[a:a + 20000] = np.minimum(*side)              # the narrower side: the other may touch a neighbour
+    return np.minimum(out, rmax)
+
+
+def smooth_tree(par, v, it):
+    v = v.astype(float).copy(); k = par >= 0
+    for _ in range(it):
+        s = v.copy(); c = np.ones(len(v)); s[k] += v[par[k]]; c[k] += 1; np.add.at(s, par[k], v[k]); np.add.at(c, par[k], 1); v = s / c
+    return v
+
+
+# ----------------------------------------------------------------------------- one line per process
+@njit(cache=True)
+def _longest(par, st, keep):
+    n = len(par); H = np.zeros(n); best = np.full(n, -1, np.int64); start = np.zeros(n, np.bool_)
+    for i in range(n - 1, -1, -1):
+        q = par[i]
+        if keep[i] and q >= 0 and H[i] + st[i] > H[q]:
+            H[q] = H[i] + st[i]; best[q] = i
+    for i in range(n):
+        q = par[i]
+        if keep[i] and q >= 0 and (best[q] != i or par[q] < 0):
+            start[i] = True
+    return H, best, start
+
+
+@njit(cache=True)
+def _inside(i, um, r, head, nxt, nx, ny, x0, y0, g, reach, pad, kz, zmin):
+    cx = int((um[i, 0] - x0) // g); cy = int((um[i, 1] - y0) // g); b = -1; bd = 1.0000001
+    for a in range(max(0, cx - reach), min(nx, cx + reach + 1)):
+        for c in range(max(0, cy - reach), min(ny, cy + reach + 1)):
+            j = head[a * ny + c]
+            while j >= 0:
+                R = max(1.0, r[j] + pad); Z = max(zmin, kz * r[j] + pad)
+                q = ((um[i, 0] - um[j, 0]) ** 2 + (um[i, 1] - um[j, 1]) ** 2) / (R * R) + ((um[i, 2] - um[j, 2]) / Z) ** 2
+                if q < bd:
+                    bd = q; b = j
+                j = nxt[j]
+    return b
+
+
+@njit(cache=True)
+def _merge(par, um, st, keep, r, order, best, pad, kz, zmin, gap):
+    """longest branches first; the part of a branch that runs inside an accepted process is dropped, the rest re-attached to it"""
+    n = len(par); new = np.full(n, -2, np.int64); alias = np.full(n, -1, np.int64); acc = np.zeros(n, np.bool_); g = 2.0
+    x0 = um[:, 0].min(); y0 = um[:, 1].min(); nx = int((um[:, 0].max() - x0) // g) + 1; ny = int((um[:, 1].max() - y0) // g) + 1
+    head = np.full(nx * ny, -1, np.int64); nxt = np.full(n, -1, np.int64); reach = int((r.max() + pad) // g) + 1
+    seq = np.empty(n, np.int64); hit = np.empty(n, np.int64)
+
+    def add(i):
+        c = int((um[i, 0] - x0) // g) * ny + int((um[i, 1] - y0) // g); nxt[i] = head[c]; head[c] = i
+    for i in range(n):
+        if par[i] < 0:
+            new[i] = -1; acc[i] = True; add(i)
+    for s in order:
+        m = 0; u = s
+        while u >= 0:
+            seq[m] = u; hit[m] = _inside(u, um, r, head, nxt, nx, ny, x0, y0, g, reach, pad, kz, zmin); m += 1; u = best[u]
+        a = 0
+        while a < m:                                      # skip the leading part that is inside (ignoring short excursions)
+            while a < m and hit[a] >= 0:
+                a += 1
+            e = a; L = 0.
+            while e < m and hit[e] < 0:
+                L += st[seq[e]]; e += 1
+            if e < m and L < gap:
+                a = e
+            else:
+                break
+        z = m
+        while z > a and hit[z - 1] >= 0:                  # and the trailing part
+            z -= 1
+        for k in range(m):
+            if hit[k] >= 0 and (k < a or k >= z):
+                alias[seq[k]] = hit[k]
+        if a >= z:
+            continue
+        att = par[seq[0]] if a == 0 else hit[a - 1]
+        t = 0
+        while att >= 0 and not acc[att] and t < 100:
+            att = alias[att]; t += 1
+        if att < 0 or not acc[att]:
+            continue
+        new[seq[a]] = att
+        for k in range(a + 1, z):
+            new[seq[k]] = seq[k - 1]
+        for k in range(a, z):
+            acc[seq[k]] = True; add(seq[k])
+    return new
+
+
+def _compact(new):
+    """node order with parents first; new parents"""
+    ch = {}; st = []
+    for i in np.where(new > -2)[0]:
+        if new[i] >= 0:
+            ch.setdefault(int(new[i]), []).append(int(i))
+        else:
+            st.append(int(i))
+    o = []
+    while st:
+        u = st.pop(); o.append(u); st += ch.get(u, [])
+    ix = {u: i for i, u in enumerate(o)}; o = np.array(o, np.int64)
+    return o, np.array([ix[int(new[u])] if new[u] >= 0 else -1 for u in o], np.int64)
+
+
+def one_line_per_process(par, um, keep, r, p):
+    st = _steps(par, um); keep = keep & (par >= 0); H, best, start = _longest(par, st, keep)
+    order = np.where(start)[0]; order = order[np.argsort(-(H[order] + st[order]), kind='stable')]
+    return _merge(par.astype(np.int64), um, st, keep, r, order, best, p['merge_pad_um'], p['merge_z'], p['merge_z_min_um'], p['merge_gap_um'])
+
+
+# ----------------------------------------------------------------------------- blur correction of the radius
+_R = np.array([.05, .1, .15, .2, .3, .4, .5, .6, .8, 1., 1.3, 1.7, 2.2, 3., 4., 5.])
+
+
+def _expected_width(sp, blur_xy, blur_z, radii=_R):
+    """half width this program would measure for uniform cylinders of known radius, at this voxel size and blur"""
+    pz, px = sp[0], sp[2]; W = []
+    for r in radii:
+        v = []
+        for ang in (.3, 1.1):
+            half = max(6., r * 2 + 4); t = np.arange(-half, half, px); y, x = np.meshgrid(t, t, indexing='ij'); du = .05
+            u = np.arange(-half * 1.5, half * 1.5, du); z = np.arange(-r - 4 * blur_z - 1, r + 4 * blur_z + 1, du)
+            g = np.exp(-z ** 2 / 2 / (blur_z ** 2 + .25 + pz ** 2 / 12)); g /= g.sum()
+            q = ndi.gaussian_filter1d(np.clip((r - np.hypot(u[:, None], z[None])) / du + .5, 0, 1) @ g, np.sqrt(blur_xy ** 2 + px ** 2 / 12) / du)
+            im = ndi.gaussian_filter(np.interp(-x * np.sin(ang) + y * np.cos(ang), u, q), .2 / px)[None].repeat(2, 0)
+            s = np.arange(-1.5, 1.5, .21); m = np.c_[half + s * np.cos(ang), half + s * np.sin(ang), 0 * s]
+            v.append(np.median(half_width(im, m, np.repeat([[np.cos(ang), np.sin(ang)]], len(s), 0), sp, 6.)))
+        W.append(np.mean(v))
+    return np.maximum.accumulate(W) + np.arange(len(W)) * 1e-4
+
+
+def true_radius(w, use, sp, p):
+    """measured half width -> radius. The lateral blur is taken from the thinnest processes of the same image (assumed
+    ~0.15 um radius). Returns radius and the size below which radii are not resolved."""
+    floor = np.percentile(w[use], 5) if use.sum() > 50 else .3; blur = (.08, .15, .22, .3, .4, .5, .7)
+    b = float(np.interp(floor, [_expected_width(sp, q, p['blur_z_sigma_um'], [.15])[0] for q in blur], blur))
+    W = _expected_width(sp, b, p['blur_z_sigma_um']); limit = float(np.interp(W[1] * 1.35, W, _R))
+    return np.clip(np.interp(w, W, _R), p['radius_min_um'], p['radius_max_um']), limit
+
+
+# ----------------------------------------------------------------------------- axon
+def arbor_height(par, um, soma):
+    """height of every node relative to the soma, + towards the dendrites, after removing the tilt of the arbor.
+    Returns height, length-weighted median height of the arbor, tilt, node weights; None if the cell is too small"""
+    st = _steps(par, um); c = np.array(soma['xyz_um']); w = st * (np.linalg.norm(um - c, axis=1) > soma['r_um'] + 10)
+    if w.sum() < 150:
+        return None
+    dz = um[:, 2] - c[2]; A = np.c_[(um[:, :2] - c[:2]) / 100., np.ones(len(um))]; k = np.where(w > 0)[0]; b = np.zeros(3); v = w[k].copy()
+    b[2] = np.median(dz[k])
+    for _ in range(12):                                   # plane through the arbor (retina is often tilted), robust
+        b = np.linalg.solve((A[k] * v[:, None]).T @ A[k] + np.diag([.02, .02, 0]) * v.sum(), (A[k] * v[:, None]).T @ dz[k])
+        v = w[k] / np.maximum(np.abs(dz[k] - A[k] @ b), 1.0)
+    s = dz - A[:, :2] @ b[:2]; o = k[np.argsort(s[k])]; cw = np.cumsum(w[o]); mid = float(s[o][np.searchsorted(cw, cw[-1] / 2)])
+    side = 1. if mid >= 0 else -1.
+    return s * side, mid * side, b[:2], w
+
+
+def doubtful_at_soma_level(par, um, prob, soma, axon, p):
+    """Away from the soma, the soma layer holds the axon but hardly any dendrites: branches there need stronger evidence."""
+    n = len(par); cut = np.zeros(n, bool); h = arbor_height(par, um, soma)
+    if h is None or h[1] < 2:
+        return cut
+    s, mid = h[:2]; d = np.linalg.norm(um[:, :2] - np.array(soma['xyz_um'])[:2], axis=1); st = _steps(par, um)
+    here = (s < min(.5 * mid, mid - 3)) & (d > soma['r_um'] + 15); T = st.copy(); F = st * here; W = st * prob
+    for i in range(n - 1, -1, -1):
+        q = par[i]
+        if q >= 0:
+            T[q] += T[i]; F[q] += F[i]; W[q] += W[i]
+    for i in range(n):
+        q = par[i]
+        if q >= 0:
+            cut[i] = (cut[q] or (here[i] and F[i] > .6 * T[i] and W[i] < p['soma_level_prob'] * T[i])) and not axon[i]
+    return cut
+
+
+def find_axon(par, um, soma, extent, p):
+    """The axon leaves the soma on the side away from the dendrites and stays there: a long, straight, hardly branched
+    process that runs above the arbor and leaves the image. par: parents first. Returns a mask of its nodes, and a description."""
+    n = len(par); st = _steps(par, um); none = np.zeros(n, bool); h = arbor_height(par, um, soma)
+    if h is None:
+        return none, None
+    s, mid, _, w = h
+    T = w.copy(); S = w * s; H = np.zeros(n); tip = np.arange(n); depth = np.zeros(n)
+    for i in range(n - 1, -1, -1):
+        q = par[i]
+        if q >= 0:
+            T[q] += T[i]; S[q] += S[i]
+            if H[i] + w[i] > H[q]:
+                H[q] = H[i] + w[i]; tip[q] = tip[i]
+    for i in range(n):
+        if par[i] >= 0:
+            depth[i] = depth[par[i]] + st[i]
+    mean = S / np.maximum(T, 1e-6); e = um[tip][:, :2]
+    edge = np.minimum(e, np.array(extent[:2]) - e).min(1) < p['axon_edge_um']
+    straight = np.linalg.norm(um[tip] - um, axis=1) / np.maximum(H, 1e-6); single = H / np.maximum(T, 1e-6)
+    ok = (par >= 0) & (depth < p['axon_start_um']) & edge & (single >= .5)
+    clear = (H >= p['axon_min_um']) & (straight >= .6) & (mean <= max(p['axon_level_um'], .25 * mid)) & (mid - mean >= p['axon_above_um'])
+    flat = (H >= 100) & (straight >= .85) & (mean <= 0) & (mid - mean >= .5 * p['axon_above_um'])   # thin stacks: judge by shape
+    ok &= clear | flat
+    for i in np.where(ok)[0]:                             # it must already be above the arbor where it begins, not climb out of it
+        j = tip[i]; v = []
+        while j != i and par[j] >= 0:
+            v.append(s[j]); j = par[j]
+        ok[i] = len(v) > 5 and mid - np.median(v[-40:]) >= .6 * p['axon_above_um']
+    if not ok.any():
+        return none, None
+    q = np.where(ok)[0]; i = int(q[np.argmax(H[q] * (mid - mean[q]))]); m = none.copy(); m[i] = True
+    for j in range(i + 1, n):
+        if par[j] >= 0 and m[par[j]]:
+            m[j] = True
+    return m, dict(length_um=float(T[i]), above_dendrites_um=float(mid - mean[i]), node=i)
+
+
+# ----------------------------------------------------------------------------- whole pipeline
+def _starter_forest(cell, shape, sp):
+    """starter dendrites of one cell as nodes: um, parent (-1 = soma)"""
+    um, par, first = [], [], {}
+    for q in cell[1]:
+        P = q['pts'] * np.array(sp)[::-1]; i0 = len(um); a = -1; o = q.get('startson')
+        if o in first:
+            i, n = first[o]; a = i + int(np.argmin(np.linalg.norm(np.array(um[i:i + n]) - P[0], axis=1)))
+        first[q['id']] = (i0, len(P)); um += list(P); par += [a] + list(range(i0, i0 + len(P) - 1))
+    return np.array(um), np.array(par, np.int64)
+
+
 def trace_cells(img, cells, axons, p, log=print, model=None):
-    """returns (list of {child voxel: parent voxel} per cell, candidate dict)"""
-    C = candidates(img, cells, axons, p, log); par, um = C['par'], C['um']
-    if not (par >= 0).any():
-        log('  nothing found beyond the starter'); return [{} for _ in cells], C
-    X, pid, L, pp = piece_features(par, um, C['F'], p['piece_um'])
-    if model is None:
-        model = json.load(open(MODEL))
-    prob = predict(X, model); st = _steps(par, um); k = pid >= 0; count = np.bincount(pid[k], minlength=len(L))
-    kp = _best_subtree(L * (prob - p['keep_bias']), pp); node = np.zeros(len(par), bool); node[k] = kp[pid[k]]
-    blur = np.bincount(pid[k], _in_blur(um, C['F'][:, 0], node, p)[k], len(L)) / count
-    prob = np.where(blur > p['blur_share'], np.minimum(prob, .1), prob); gain = L * (prob - p['keep_bias'])
-    if axons:                                             # drop runs along an axon and whatever hangs on them
-        A = np.vstack([q['pts'] for q in axons]) * np.array(p['spacing'])[::-1]
-        A = np.vstack([a + np.linspace(0, 1, 8)[:, None] * (b - a) for a, b in zip(A[:-1], A[1:]) if np.linalg.norm(b - a) < 10] or [A])
-        near = cKDTree(A).query(um)[0] < p['axon_zone_um']; run = np.zeros(len(par)); cut = np.zeros(len(par), bool)
-        for i in range(len(par)):
-            q = par[i]
-            if q >= 0:
-                run[i] = run[q] + st[i] if near[i] else 0.; cut[i] = cut[q] or run[i] > p['axon_run_um']
-        gain[np.bincount(pid[k], cut[k], len(L)) / count > .5] = -1e9
-    kp = _best_subtree(gain, pp); node = np.zeros(len(par), bool); node[k] = kp[pid[k]]
-    if axons:
-        node &= ~cut
-    for _ in range(2):
-        node = _drop_spurs(par, st, um, node, p['spur_min_um'], p['spur_reach_um'], p['spur_long_um']) & (par >= 0)
-    return [{int(a): int(b) for a, b in zip(C['vox'][i], C['vox'][par[i]])}
-            for i in (np.where(node & (C['lab'] == l + 1))[0] for l in range(len(cells)))], C
+    """cells: [(soma paths, dendrite paths), ...] or None to start from automatically found somata.
+    Returns one tree per cell: dict(xyz um, r um, type (1 soma, 2 axon, 3 dendrite), parent (-1 root, parents first), ...)"""
+    sp = p['spacing']; C = candidates(img, cells, axons, p, log); par, um = C['par'].astype(np.int64), C['um']; node = np.zeros(len(par), bool)
+    st = _steps(par, um); conf = np.ones(len(par))
+    if (par >= 0).any():
+        X, pid, L, pp = piece_features(par, um, C['F'], p['piece_um'])
+        if model is None:
+            model = json.load(open(MODEL))
+        prob = predict(X, model); k = pid >= 0; conf[k] = prob[pid[k]]; count = np.bincount(pid[k], minlength=len(L))
+        node[k] = _best_subtree(L * (prob - p['keep_bias']), pp)[pid[k]]
+        blur = np.bincount(pid[k], _in_blur(um, C['F'][:, 0], node, p)[k], len(L)) / count
+        prob = np.where(blur > p['blur_share'], np.minimum(prob, .1), prob); gain = L * (prob - p['keep_bias'])
+        if axons:                                         # drop runs along a hand-drawn axon and whatever hangs on them
+            A = [q['pts'] * np.array(sp)[::-1] for q in axons]
+            A = np.vstack([a + np.linspace(0, 1, 8)[:, None] * (b - a) for P in A for a, b in zip(P[:-1], P[1:])])
+            near = cKDTree(A).query(um)[0] < p['axon_zone_um']; run = np.zeros(len(par)); cut = np.zeros(len(par), bool)
+            for i in range(len(par)):
+                q = par[i]
+                if q >= 0:
+                    run[i] = run[q] + st[i] if near[i] else 0.; cut[i] = cut[q] or run[i] > p['axon_run_um']
+            gain[np.bincount(pid[k], cut[k], len(L)) / count > .5] = -1e9
+        node[k] = _best_subtree(gain, pp)[pid[k]]
+        if axons:
+            node &= ~cut
+    else:
+        log('  nothing found beyond the start')
+    node &= par >= 0
+    # brightness with little smoothing, for the radius
+    fine = ndi.gaussian_filter(flatten_background(img), [.5 / sp[0], .2 / sp[1], .2 / sp[2]]); trees = []; extent = np.array(img.shape[::-1]) * np.array(sp)[::-1]
+    for l, body in enumerate(C['body']):
+        use = np.zeros(len(par), bool); use[node & (C['lab'] == l + 1)] = True; use[par[use]] = True      # the used roots come along
+        o, q = _compact(np.where(use, np.where(node, par, -1), -2)); U = um[o]; cf = conf[o]
+        width = lambda q, U: smooth_tree(q, half_width(fine, U, direction_xy(q, U), sp, p['radius_max_um']), p['radius_smooth']) if len(U) else np.zeros(0)
+        if len(U):
+            w = np.clip(width(q, U), .15, None); w[q < 0] = .3
+            o, q = _compact(one_line_per_process(q, U, q >= 0, w, p)) if (q >= 0).any() else (np.arange(len(U)), q); U = U[o]; cf = cf[o]
+            k = q >= 0; ax = np.zeros(len(U), bool)
+            if p['find_axon'] and not axons:              # protect a possible axon, seen on the tree joined at the soma
+                ax = find_axon(np.r_[-1, np.where(q >= 0, q + 1, 0)], np.vstack([np.array(body['xyz_um'])[None], U]), body, extent, p)[0][1:]
+            k &= ~doubtful_at_soma_level(q, U, cf, body, ax, p)
+            for _ in range(2):
+                k = _drop_spurs(q, _steps(q, U), U, k, p['spur_min_um'], p['spur_reach_um'], p['spur_long_um']) & (q >= 0)
+            used = k.copy(); used[q[k]] = True; o, q = _compact(np.where(used, np.where(k, q, -1), -2)); U = U[o]
+        c = np.array(body['xyz_um'])
+        if cells is None:                                 # every process starts on the soma surface: join them to the soma
+            xyz = np.vstack([c[None], U]); parent = np.r_[-1, np.where(q >= 0, q + 1, 0)].astype(np.int64)
+        else:                                             # hand-drawn starter dendrites, then what was traced from them
+            sU, sq = _starter_forest(cells[l], C['shape'], sp); n = len(sU); near = cKDTree(sU).query(U)[1] if len(U) else np.zeros(0, int)
+            xyz = np.vstack([c[None], sU, U]); parent = np.r_[-1, np.where(sq >= 0, sq + 1, 0), np.where(q >= 0, q + 1 + n, near + 1)].astype(np.int64)
+        kind = np.full(len(xyz), 3); kind[0] = 1
+        if axons and l == int(np.argmin([min(np.linalg.norm(a['pts'] * np.array(sp)[::-1] - np.array(b['xyz_um']), axis=1).min() for a in axons) for b in C['body']])):
+            for a in axons:
+                P = a['pts'] * np.array(sp)[::-1]; n = len(xyz); j = int(np.argmin(np.linalg.norm(xyz[:n] - P[0], axis=1)))
+                xyz = np.vstack([xyz, P]); parent = np.r_[parent, j, np.arange(n, n + len(P) - 1)]; kind = np.r_[kind, np.full(len(P), 2)]
+        info = None
+        o, parent = _compact(parent); xyz = xyz[o]; kind = kind[o]
+        if not axons and p['find_axon']:
+            m, info = find_axon(parent, xyz, body, extent, p); kind[m] = 2
+            if info:
+                log('  cell %d: axon found, %.0f um in this image, %.0f um above the dendrites' % (l + 1, info['length_um'], info['above_dendrites_um']))
+        w = width(parent, xyz); away = np.linalg.norm(xyz - c, axis=1) > body['r_um'] + 3
+        r, limit = true_radius(w, away, sp, p); r[0] = body['r_um']
+        keep = xyz[0].copy(); xyz = np.c_[[smooth_tree(np.where(parent == 0, -1, parent), xyz[:, a], p['smooth_xyz']) for a in range(3)]].T; xyz[0] = keep
+        trees.append(dict(xyz=xyz, r=r, type=kind, parent=parent, r_limit=limit, soma=body, axon=info))
+    return trees, C
+
+
+def tree_length(t, kind=None):
+    k = t['parent'] > 0; k = k if kind is None else k & (t['type'] == kind)
+    return float(np.linalg.norm(t['xyz'][k] - t['xyz'][t['parent'][k]], axis=1).sum())

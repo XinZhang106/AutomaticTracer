@@ -1,15 +1,18 @@
-"""auto_dendrite.py -- seeded automatic dendrite tracing for SNT (prototype v0.3.0)
+"""auto_dendrite.py -- seeded automatic dendrite tracing for SNT (prototype v0.4.0)
 
 Usage
     In an IDE: edit CELL_FOLDER (and optionally OUT_DIR / PARAMS) at the bottom of this file and run it.
     Command line:
         python auto_dendrite.py CELL_FOLDER                       # finds the .tif, starter.traces, *manual*.traces
         python auto_dendrite.py IMAGE.tif STARTER.traces [OUT.traces] [--manual MANUAL.traces]
-        options: --out-dir DIR   --params params.json   --engine adaptive|classic
+        options: --out-dir DIR   --params params.json   --engine adaptive|classic   --spacing X Y Z
+
+No starter is needed with the adaptive engine: leave starter.traces out of the folder, or give only the image.
+Output: <cell>_auto.swc (soma 1, axon 2, dendrite 3, radii in um) and <cell>_auto.traces (the same tree for SNT).
     From Python: run(image, starter, out=None, params=None, manual=None, out_dir=None, engine='adaptive')
 
 Engines
-    adaptive (default)  v0.3: adapts to each image, RGCs and amacrine cells, one or several cells (adaptive_engine.py)
+    adaptive (default)  v0.4: finds the soma(ta) itself, labels the axon, measures radii, writes SWC (adaptive_engine.py)
     classic             v0.2.1 algorithm, unchanged (fixed intensity thresholds; DEFAULTS below apply only to it)
 
 Starter conventions (SNT path types):
@@ -448,17 +451,70 @@ def score(auto_paths, gt_paths, sp, capsule, tol=3.0):
 
 # ----------------------------------------------------------------------------- main
 def find_inputs(folder):
-    """Locate inputs in a cell folder: exactly one *.tif, starter.traces, optional *manual*.traces."""
+    """Locate inputs in a cell folder: exactly one *.tif, optional starter.traces, optional *manual*.traces."""
     from pathlib import Path
     folder = Path(folder)
     tifs = sorted(folder.glob('*.tif')) + sorted(folder.glob('*.tiff'))
     if len(tifs) != 1:
         raise FileNotFoundError('expected exactly one .tif in %s, found %d' % (folder, len(tifs)))
     starter = folder / 'starter.traces'
-    if not starter.exists():
-        raise FileNotFoundError('no starter.traces in %s' % folder)
     manual = sorted(folder.glob('*manual*.traces'))
-    return str(tifs[0]), str(starter), (str(manual[0]) if manual else None)
+    return str(tifs[0]), (str(starter) if starter.exists() else None), (str(manual[0]) if manual else None)
+
+
+def image_spacing(fn):
+    """voxel size (x, y, z) in um from an ImageJ TIFF; refuses to guess"""
+    import tifffile
+    with tifffile.TiffFile(fn) as t:
+        m = t.imagej_metadata or {}; tag = t.pages[0].tags; v = [tag[k].value if k in tag else None for k in ('XResolution', 'YResolution')]
+    unit = str(m.get('unit', '')).lower().replace('\\u00b5', 'u').replace('\xb5', 'u').replace('\u03bc', 'u')
+    if any(not q or not q[0] for q in v) or not m.get('spacing') or unit not in ('um', 'micron', 'microns', 'micrometer', 'micrometers'):
+        raise ValueError('no complete voxel size in %s (unit %r, z step %r): give it with --spacing X Y Z (um)' % (fn, m.get('unit'), m.get('spacing')))
+    return v[0][1] / v[0][0], v[1][1] / v[1][0], float(m['spacing'])
+
+
+def write_swc(fn, tree, image, spacing):
+    """standard SWC: um, one root (soma), parents before children"""
+    from pathlib import Path
+    head = ['# %s, traced with auto_dendrite v0.4.0 (adaptive engine)' % Path(image).name,
+            '# units um; voxel size (x,y,z): %.6g, %.6g, %.6g' % tuple(spacing), '# types: 1 soma, 2 axon, 3 dendrite',
+            '# radius: half width in the image plane, corrected for blur. Radii below ~%.2f um are not resolved in this image' % tree['r_limit'],
+            '# id type x y z radius parent']
+    row = ['%d %d %.4f %.4f %.4f %.4f %d' % (i + 1, k, *q, r, a + 1 if a >= 0 else -1)
+           for i, (k, q, r, a) in enumerate(zip(tree['type'], tree['xyz'], tree['r'], tree['parent']))]
+    with open(fn, 'w') as f:
+        f.write('\n'.join(head + row) + '\n')
+
+
+def write_tree_traces(fn, tree, spacing, size):
+    """the same tree as an SNT .traces file"""
+    par, typ, S = tree['parent'], tree['type'], np.array(spacing); n = len(par); depth = np.zeros(n); best = np.full(n, -1)
+    for i in range(n - 1, 0, -1):
+        d = depth[i] + np.linalg.norm(tree['xyz'][i] - tree['xyz'][par[i]])
+        if d > depth[par[i]] or best[par[i]] < 0:
+            depth[par[i]] = d; best[par[i]] = i
+    vox = np.clip(np.round(tree['xyz'] / S), 0, np.array(size) - 1).astype(int)
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<!DOCTYPE tracings [', '  <!ELEMENT tracings       (samplespacing,imagesize,path*,fill*)>',
+           '  <!ELEMENT imagesize      EMPTY>', '  <!ELEMENT samplespacing  EMPTY>', '  <!ELEMENT path           (point+)>', '  <!ELEMENT point          EMPTY>', ']>',
+           '<tracings>', '  <samplespacing x="%r" y="%r" z="%r" units="um"/>' % tuple(float(v) for v in spacing), '  <imagesize width="%d" height="%d" depth="%d"/>' % tuple(size)]
+    pt = lambda i: '    <point x="%d" y="%d" z="%d" xd="%.5f" yd="%.5f" zd="%.5f" r="%.4f"/>' % (*vox[i], *tree['xyz'][i], tree['r'][i])
+    loc = {0: (1, 0)}; k = 1
+    out += ['  <path id="1" swctype="1" color="None" channel="1" frame="1" spines="0" usefitted="false" primary="true" name="Soma">', pt(0), '  </path>']
+    for i in range(1, n):
+        a = par[i]
+        if a > 0 and best[a] == i and typ[a] == typ[i]:
+            continue                                      # continues its parent's path
+        k += 1; seq = [i]
+        while best[seq[-1]] >= 0 and typ[best[seq[-1]]] == typ[i]:
+            seq.append(best[seq[-1]])
+        for j, q in enumerate(seq):
+            loc[q] = (k, j + 1)
+        out.append('  <path id="%d" swctype="%d" color="None" channel="1" frame="1" spines="0" usefitted="false" startson="%d" startsindex="%d" startx="%.5f" starty="%.5f" startz="%.5f" name="%s (%d)">'
+                   % (k, typ[i], *loc[a], *tree['xyz'][a], {2: 'Axon', 3: 'Dendrite'}[int(typ[i])], k))
+        out += [pt(a)] + [pt(q) for q in seq] + ['  </path>']
+    with gzip.open(fn, 'wb') as f:
+        f.write('\n'.join(out + ['</tracings>\n']).encode('utf-8'))
+    return k
 
 
 def default_out(image, out_dir=None):
@@ -503,13 +559,16 @@ def split_cells(st, merge_um=12.0):
     return cells
 
 
-def run(image, starter, out=None, params=None, manual=None, out_dir=None, engine='adaptive'):
-    """Trace the cell(s) of one image. params: dict overriding the engine's DEFAULTS.
-    Returns the output path (a list of paths if the starter contains several cells)."""
+def run(image, starter=None, out=None, params=None, manual=None, out_dir=None, engine='adaptive', spacing=None):
+    """Trace the cell(s) of one image. starter: SNT file, or None to find the soma(ta) automatically (adaptive engine).
+    params: dict overriding the engine's DEFAULTS. Returns the .traces path (a list if there are several cells);
+    the adaptive engine writes an .swc with the same name next to it."""
     from pathlib import Path
     t0 = time.time()
     if engine not in ('adaptive', 'classic'):
         raise ValueError("engine must be 'adaptive' or 'classic'")
+    if engine == 'classic' and not starter:
+        raise ValueError('the classic engine needs a starter')
     if engine == 'adaptive':
         import adaptive_engine
     defaults = DEFAULTS if engine == 'classic' else adaptive_engine.DEFAULTS
@@ -520,54 +579,60 @@ def run(image, starter, out=None, params=None, manual=None, out_dir=None, engine
             raise KeyError('unknown parameter(s) for the %s engine: %s' % (engine, sorted(unknown)))
         p.update(params)
     out = out or default_out(image, out_dir)
-    st = read_traces(starter)
-    sx, sy, sz = st['spacing']; p['spacing'] = (sz, sy, sx)
     img = load_image(image)
-    W, H, D = st['size']
-    if img.shape != (D, H, W):
-        raise ValueError('image shape %s does not match starter imagesize (Z,Y,X)=%s' % (img.shape, (D, H, W)))
-    print('image %s  %s, spacing (x,y,z) %.4f %.4f %.4f um, %s engine' % (image, img.shape, sx, sy, sz, engine))
+    if starter:
+        st = read_traces(starter); sx, sy, sz = st['spacing']; W, H, D = st['size']
+        if img.shape != (D, H, W):
+            raise ValueError('image shape %s does not match starter imagesize (Z,Y,X)=%s' % (img.shape, (D, H, W)))
+    else:
+        sx, sy, sz = spacing or image_spacing(image)
+    p['spacing'] = (sz, sy, sx)
+    print('image %s  %s, spacing (x,y,z) %.4f %.4f %.4f um, %s engine%s' % (image, img.shape, sx, sy, sz, engine, '' if starter else ', no starter'))
     if engine == 'classic':
         norm = preprocess(img, p); del img
         T = trace(norm, st, p)
         par = prune(T, norm, p)
         new = decompose(par, T['seedset'])
-        results = [(out, T['soma'], T['dend'], new)]; capsule = T['capsule']; shape = T['shape']
+        n = write_traces(out, st, T['soma'], T['dend'], new, T['shape'])
+        print('wrote %s: %d paths (%d new), %.0f s' % (out, n, len(new), time.time() - t0))
+        results = [out]; capsule = T['capsule']
     else:
-        cells = split_cells(st)
-        parents, C = adaptive_engine.trace_cells(img, cells, [q for q in st['paths'] if q['swctype'] == '2'], p)
-        shape = C['shape']; capsule = C['capsule']; results = []
-        for k, ((soma, dend), par) in enumerate(zip(cells, parents)):
-            v = np.unique(np.round(np.vstack([q['pts'] for q in dend])).astype(int), axis=0)
-            seeds = set(int(s) for s in (v[:, 2] * H + v[:, 1]) * W + v[:, 0]); o = Path(out)
-            name = out if len(cells) == 1 else str(o.with_name('%s_cell%d%s' % (o.stem, k + 1, o.suffix)))
-            results.append((name, soma, dend, decompose(par, seeds)))
-    for o, soma, dend, new in results:
-        n = write_traces(o, st, soma, dend, new, shape)
-        print('wrote %s: %d paths (%d new), %.0f s' % (o, n, len(new), time.time() - t0))
+        cells = split_cells(st) if starter else None
+        axons = [q for q in st['paths'] if q['swctype'] == '2'] if starter else []
+        trees, C = adaptive_engine.trace_cells(img, cells, axons, p); capsule = C['capsule']; results = []; o = Path(out)
+        if o.suffix != '.traces':
+            o = o.with_suffix('.traces')
+        for k, t in enumerate(trees):
+            name = o if len(trees) == 1 else o.with_name('%s_cell%d.traces' % (o.stem, k + 1))
+            write_tree_traces(str(name), t, (sx, sy, sz), img.shape[::-1]); write_swc(str(name.with_suffix('.swc')), t, image, (sx, sy, sz)); results.append(str(name))
+            print('wrote %s and .traces: %d points, dendrites %.0f um, axon %.0f um, %.0f s' % (name.with_suffix('.swc'), len(t['r']),
+                  adaptive_engine.tree_length(t, 3), adaptive_engine.tree_length(t, 2), time.time() - t0))
     if manual and len(results) == 1:
-        man = read_traces(manual); au = read_traces(results[0][0])
-        auto_d = [q['pts'] for q in au['paths'] if q['swctype'] != '1']
+        man = read_traces(manual); au = read_traces(results[0])
+        auto_d = [q['pts'] for q in au['paths'] if q['swctype'] not in ('1', '2')]
         gt_d = [q['pts'] for q in man['paths'] if q['swctype'] not in ('1', '2')]
         pr, rc, f1 = score(auto_d, gt_d, p['spacing'][::-1], capsule)
         print('vs manual (soma body excluded, 3 um): precision %.3f  recall %.3f  F1 %.3f' % (pr, rc, f1))
     elif manual:
-        print('several cells in the starter: not scored against the manual trace')
-    return results[0][0] if len(results) == 1 else [q[0] for q in results]
+        print('several cells: not scored against the manual trace')
+    return results[0] if len(results) == 1 else results
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('inputs', nargs='+', help='CELL_FOLDER  or  IMAGE.tif STARTER.traces [OUT.traces]')
+    ap.add_argument('inputs', nargs='+', help='CELL_FOLDER  or  IMAGE.tif [STARTER.traces [OUT.traces]]')
     ap.add_argument('--out-dir', help='folder for the output (folder mode / no OUT given)')
     ap.add_argument('--params', help='JSON file overriding defaults')
     ap.add_argument('--manual', help='manual .traces to score against (folder mode finds *manual*.traces itself)')
     ap.add_argument('--engine', choices=('adaptive', 'classic'), default='adaptive', help='classic = v0.2.1 algorithm')
+    ap.add_argument('--spacing', nargs=3, type=float, metavar=('X', 'Y', 'Z'), help='voxel size in um, if the image does not contain it (no-starter mode)')
     a = ap.parse_args(argv)
     params = json.load(open(a.params)) if a.params else None
-    if len(a.inputs) == 1:
+    if len(a.inputs) == 1 and a.inputs[0].lower().endswith(('.tif', '.tiff')):
+        run(a.inputs[0], None, None, params, a.manual, a.out_dir, a.engine, a.spacing)
+    elif len(a.inputs) == 1:
         image, starter, manual = find_inputs(a.inputs[0])
-        run(image, starter, None, params, a.manual or manual, a.out_dir, a.engine)
+        run(image, starter, None, params, a.manual or manual, a.out_dir, a.engine, a.spacing)
     elif len(a.inputs) in (2, 3):
         out = a.inputs[2] if len(a.inputs) == 3 else None
         run(a.inputs[0], a.inputs[1], out, params, a.manual, a.out_dir, a.engine)
@@ -580,7 +645,7 @@ if __name__ == '__main__':
         main()          # command line: python auto_dendrite.py <folder>  |  <image> <starter> [out]
     else:
         # ---- run from PyCharm / an IDE: edit below ------------------------------------------------
-        CELL_FOLDER = r'H:\Automatic_tracer\data_sample\c1'   # needs one .tif + starter.traces
+        CELL_FOLDER = r'H:\Automatic_tracer\data_sample\c1'   # needs one .tif; starter.traces is optional
         OUT_DIR = None        # None -> write next to the image as <cell>_auto.traces (never overwrites)
         ENGINE = 'adaptive'   # 'classic' = the v0.2.1 algorithm
         PARAMS = {}           # optional overrides, e.g. {'keep_bias': 0.3} (adaptive) or {'T_fg': 350} (classic)
