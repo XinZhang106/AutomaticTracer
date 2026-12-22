@@ -1,6 +1,8 @@
 #### What is this
 Auto_dendrite: A vibe coded automatic tracing program in python by Claude Opus 5.5, currently only available for tracing dendritic arbor of RGC, with a small input of manual tracing for starting (excluded axons, soma + primary dendrites as starter). The program will finish the rest of the tracing locally, no further AI usage needed. 
 
+**New in v0.3.0:** works on RGCs and amacrine cells, adjusts itself to each image (no intensity thresholds to set), and can trace several cells in one image. The previous algorithm is still available with `ENGINE = 'classic'`. Tests and limitations: see HANDOFF.md.
+
 #### Set up/Requirement 
 **Python env**
 In a conda/python environment, install the listed librariesI:
@@ -14,10 +16,10 @@ In a conda/python environment, install the listed librariesI:
 In addition to conda environment, you will need to have ImageJ and able to run Neuroanatomy-SNT plug-in of the ImageJ.
 
 #### Hardware
-Your RAM should be larger than the size the single-channel image you want to trace
+8 GB of RAM is enough for most images (peak use is up to ~6 GB for a 150 MB mosaic). No GPU needed.
 
 #### Data requirement
-- A single channel 3d confocal image (format: tif) of a RGC in flat-mounted retina, with only 1 cell in the image.
+- A single channel 3d confocal image (format: tif) of a RGC or amacrine cell in flat-mounted retina. Several filled cells are fine: draw a soma line and the primary dendrites for each cell you want. Each one gets its own output file.
 - Cell should be in reasonably good-shape and filled with fluorescent molecules in the whole dendritic arborization. The more degenerated cell is, the less accurate the program will be. 
 
 #### Input/Output pipeline -- How to use it
@@ -29,6 +31,9 @@ Your RAM should be larger than the size the single-channel image you want to tra
 	4. To increase the quality, also trace secondary dendrites that originate from a location near soma (the program is set to avoid soma/axon, which need manual input). Save the traces as 'starter.traces'.
   5. Change the **CELL_FOLDER** parameter at the end of auto_dendrite.py to the path you have your image.
 Estimated run time: ~ 1 minute for 1 image on my laptop (will depend on image size and individual hardware).
+
+  6. Keep `adaptive_engine.py` and `auto_dendrite_model.json` in the same folder as `auto_dendrite.py`.
+  7. Too many false branches: `PARAMS = {'keep_bias': 0.5}`. Dim branches missing: `PARAMS = {'keep_bias': 0.3}`.
 
 Example picture of the starter traces in the SNT path manager
 <img width="370" height="741" alt="image" src="https://github.com/user-attachments/assets/fd3a5410-eae9-481a-a0de-fa97fc63e3a3" />
