@@ -136,7 +136,7 @@ test (12), the old test set (8) or the tune set (2). 22 cells: mean 0.74 -> 0.79
 | 080723Bc10 | 0.78 | 0.58 | 0.59 / 0.56 |
 
 Fresh test 1, amacrine, all 30 cells, with the 12 rebuilt ones substituted: median 0.81 -> 0.83, mean 0.70 -> 0.75.
-The cells whose old stitch was already even do not change (within 0.01). The three that got worse, by eye:
+The cells whose old stitch was already even do not change (within 0.01). Four got worse by more than 0.03. 081523Ac5 only just (0.81 -> 0.78, not looked at). The other three, by eye:
 080723Bc10 and 083023Ac3 have a second filled cell next to the soma and the cleaner image lets the tracer follow
 it (two-cell problem); 102825Ac2 gains short false twigs along one dendrite, cause not established.
 Next for mosaics: decide where rebuilt images should live (Greg), re-run the 5 two-channel folders, and look at
