@@ -4,13 +4,17 @@ recorded stage positions put them."""
 import tifffile,sys,glob,os,json,numpy as np,cv2
 PAD=96; WIN=90; ZP=150
 def raw_tiles(d):
+    """raw ScanImage stacks of a mosaic: 16 bit, Z x C x Y x X, all the same frame size; movies (functional imaging
+    of a small region, thousands of frames) and odd-sized files are left out."""
     out=[]
     for f in sorted(glob.glob(d+'/*.tif')+glob.glob(d+'/*/*.tif')):
         try:
             with tifffile.TiffFile(f) as t:
-                if t.is_scanimage and t.series[0].dtype==np.int16 and t.series[0].ndim==4: out.append(f)
+                s=t.series[0]
+                if t.is_scanimage and s.dtype==np.int16 and s.ndim==4 and s.shape[0]<=400: out.append((f,s.shape[2:]))
         except Exception: pass
-    return out
+    if not out: return []
+    sh=[x[1] for x in out]; mode=max(set(sh),key=sh.count); return [f for f,x in out if x==mode]
 def stage(f):
     with tifffile.TiffFile(f) as t: m=(t.scanimage_metadata or {}).get('FrameData',{})
     p=m.get('SI.hMotors.motorPosition') or m.get('SI.hMotors.samplePosition') or m.get('SI.hMotors.axesPosition')
@@ -34,7 +38,7 @@ def place_all(S,files,um_per_px):
     Sm=hp(S.max(0)); Sp=cv2.copyMakeBorder(Sm,PAD,PAD,PAD,PAD,cv2.BORDER_CONSTANT,value=0.)
     mips={}; nch=None
     for f in files:
-        T=tifffile.imread(f); mips[f]=np.stack([hp(T[:,k].max(0)) for k in range(T.shape[1])]); nch=T.shape[1]; del T
+        T=tifffile.imread(f); mips[f]=np.stack([hp(T[:,k].max(0)) for k in range(T.shape[1])]); nch=T.shape[1] if nch is None else min(nch,T.shape[1]); del T
     sc=np.array([[float(cv2.minMaxLoc(cv2.matchTemplate(Sp,mips[f][k],cv2.TM_CCOEFF_NORMED))[1]) for f in files] for k in range(nch)])
     ch=int(np.argmax(np.sort(sc,axis=1)[:,-2:].mean(1)))
     maps={f:cv2.matchTemplate(Sp,mips[f][ch],cv2.TM_CCOEFF_NORMED) for f in files}; raw={f:tifffile.imread(f)[:,ch] for f in files}

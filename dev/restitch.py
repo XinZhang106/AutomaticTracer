@@ -3,7 +3,8 @@ stitch (so the human trace still fits).   python restitch.py OUTDIR CELL[,CELL..
 Each raw tile: subtract its own dark level (median), no gain change, add a fixed pedestal; overlaps are a
 distance-to-edge weighted mean; voxels no tile covers stay 0. Reads the share, writes only to OUTDIR.
 'ok' in the report: every tile either matched the old stitch (xy score >= 0.6) or agrees with a neighbouring raw
-tile where they overlap (r >= 0.4), and the covered volume agrees with the old stitch."""
+tile where they overlap (r >= 0.4), and no pair of overlapping raw tiles disagrees. (The old stitch's nonzero
+fraction is reported but not used: many old images have zeros inside the covered area.)"""
 import sys,os,json,numpy as np,tifffile,multiprocessing as mp
 H=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,H)
 PED=1000.
@@ -31,7 +32,8 @@ def build(a):
         os.makedirs(out,exist_ok=True); tifffile.imwrite(os.path.join(out,c+'_cell.tif'),o,compression='zlib')
         sc=min(v['xy_score'] for v in reg.values()); cov=float((den>0).mean()); old=float((S>0).mean())
         good=all((v['how']!='stage' and v['xy_score']>=0.6) or (v['overlap_r'] or 0)>=0.4 for v in reg.values())
-        return dict(cell=c,ok=bool(good and abs(cov-old)<0.1),stage_placed=sum(v['how']=='stage' for v in reg.values()),min_overlap_r=min([v['overlap_r'] for v in reg.values() if v['overlap_r'] is not None],default=None),tiles=len(fs),covered=round(cov,3),old_nonzero=round(old,3),min_xy_score=sc,min_z_score=min(v['z_score'] for v in reg.values()),reg={os.path.basename(k):v for k,v in reg.items()})
+        ovs=[v['overlap_r'] for v in reg.values() if v['overlap_r'] is not None]
+        return dict(cell=c,ok=bool(good and (min(ovs)>=0.4 if ovs else True)),stage_placed=sum(v['how']=='stage' for v in reg.values()),min_overlap_r=min([v['overlap_r'] for v in reg.values() if v['overlap_r'] is not None],default=None),tiles=len(fs),covered=round(cov,3),old_nonzero=round(old,3),min_xy_score=sc,min_z_score=min(v['z_score'] for v in reg.values()),reg={os.path.basename(k):v for k,v in reg.items()})
     except Exception as e:
         import traceback; return dict(cell=c,ok=False,err=repr(e)+traceback.format_exc()[-300:])
 if __name__=='__main__':

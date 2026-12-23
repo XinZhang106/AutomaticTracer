@@ -95,7 +95,52 @@ two-cell problem (section E), not the tiles. Not done: the other ~100 stitched c
 rebuilt images are only local (`local/rs6`, not in the repo, not on the share), and the RGC mosaic 041619Ac1
 (Archive/Images/Confocal) was not looked at. One thing found on the way: a zero strip 1-2 px wide at the frame
 border makes the tracer draw a line along it (restitch.py fills such slivers; the tracer itself is unchanged).
-Scores: `dev/results/v0.4.0_restitched_9.json`, tile placement: `dev/results/restitch_9_registration.json`.
+Scores and tile placement: see the next section.
+
+### Re-stitching, all cells (2026-12-23)
+
+`restitch.py` was run on every `dAC_images/done` folder with numbered raw tiles (140). 100 rebuilt with all raw
+tiles agreeing in their overlaps (`ok`), all local in `local/rs_all` (11 GB, not in the repo, not on the share).
+The 40 others: tiles that belong to another version of the image or to several cells (overlap r near 0, mostly
+folders with 5-11 tiles), 5 folders with 2-channel tiles (bug fixed afterwards, not re-run), a few unreadable
+files, and folders whose numbered files are functional-imaging movies, not tiles (now filtered out).
+The first `ok` rule compared covered volume with the old image's nonzero fraction; that was wrong (many old
+images have zeros inside) and was dropped. Placement table: `dev/results/restitch_all_registration.json`.
+
+Tracer v0.4.0, no starter, on the rebuilt image against the old one, for the 22 rebuilt cells that are in the fresh
+test (12), the old test set (8) or the tune set (2). 22 cells: mean 0.74 -> 0.79, median 0.82 -> 0.87; better by >0.03: 8, worse by >0.03: 4.
+
+| cell | F1 old | F1 rebuilt | P / R rebuilt |
+|---|---|---|---|
+| 080723Bc4 | 0.20 | 0.76 | 0.72 / 0.80 |
+| 100522Ac2 | 0.58 | 0.96 | 0.96 / 0.96 |
+| 103023Ac3 | 0.57 | 0.83 | 0.75 / 0.93 |
+| 081523Bc5 | 0.40 | 0.60 | 0.76 / 0.50 |
+| 062822Ac2 | 0.80 | 0.92 | 0.90 / 0.94 |
+| 070323Ac6 | 0.81 | 0.87 | 0.78 / 0.99 |
+| 070323Ac11 | 0.68 | 0.73 | 0.59 / 0.95 |
+| 111722Ac2 | 0.87 | 0.90 | 0.84 / 0.98 |
+| 022224Ac3 | 0.82 | 0.83 | 0.77 / 0.90 |
+| 120222Ac4 | 0.93 | 0.93 | 0.97 / 0.90 |
+| 021025Ac2 | 0.95 | 0.95 | 0.99 / 0.93 |
+| 061025Ac5 | 0.97 | 0.97 | 0.98 / 0.96 |
+| 051625Bc2 | 0.96 | 0.96 | 0.98 / 0.94 |
+| 082323Ac6 | 0.89 | 0.88 | 0.82 / 0.96 |
+| 050526Ac2 | 0.89 | 0.88 | 0.82 / 0.96 |
+| 021924Ac2 | 0.88 | 0.88 | 0.92 / 0.84 |
+| 071924Ac4 | 0.96 | 0.95 | 0.97 / 0.93 |
+| 081523Bc6 | 0.30 | 0.28 | 0.21 / 0.46 |
+| 081523Ac5 | 0.81 | 0.78 | 0.65 / 0.98 |
+| 083023Ac3 | 0.34 | 0.22 | 0.13 / 0.64 |
+| 102825Ac2 | 0.87 | 0.67 | 0.55 / 0.86 |
+| 080723Bc10 | 0.78 | 0.58 | 0.59 / 0.56 |
+
+Fresh test 1, amacrine, all 30 cells, with the 12 rebuilt ones substituted: median 0.81 -> 0.83, mean 0.70 -> 0.75.
+The cells whose old stitch was already even do not change (within 0.01). The three that got worse, by eye:
+080723Bc10 and 083023Ac3 have a second filled cell next to the soma and the cleaner image lets the tracer follow
+it (two-cell problem); 102825Ac2 gains short false twigs along one dendrite, cause not established.
+Next for mosaics: decide where rebuilt images should live (Greg), re-run the 5 two-channel folders, and look at
+the multi-cell tile folders. The remaining errors on these images are section E, item 1.
 
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
