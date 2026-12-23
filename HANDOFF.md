@@ -182,6 +182,63 @@ now tuning cells for this rule, not test cells. Scores: `dev/results/passby_*.js
 Pairs with a human trace for both cells of one image, useful as truth: 081523Bc5/Bc6, 062623Ac10/11/12,
 062623Ac6/7/8, 080723Bc4/Bc5, 080723Bc9/Bc10, 070323Ac10/11.
 
+### Second soma and which cell a branch belongs to (2026-12-23): depth adopted, the rest not
+
+Question: can a dimmer second soma be accepted (`auto_core_min` 0.75 -> 0.55)? Alone, no (previous section). The
+reason, by eye: once the second soma is found, the arbors are split by path cost only, and where two arbors
+overlap that split is wrong (070323Ac11: the tracer's two cells look sensible, but each gets the near half of both
+arbors). So the question became how to assign branches.
+
+Measured on six images where both cells have a human trace (`local/pair.py`, not in the repo): the dendrites of the
+two cells differ in depth or in brightness in five of them (rank separation, 0.5 = none, 1 = complete):
+070323Ac11/Ac10 depth 0.96 brightness 0.89; 062623Ac7/Ac6 depth 0.93; 080723Bc4/Bc5 depth 0.84;
+080723Bc10/Bc9 brightness 0.86; 062623Ac11/Ac10 brightness 0.84; 081523Bc5/Bc6 neither (0.54, 0.56).
+
+Built: `cell_signatures` + a second `_dijkstra` (only when at least two somata are found). From the first
+assignment each cell gets a plane through its dendrites (>15 um from the somata) with a robust spread; in the
+second run a path of that cell pays up to 1 + 0.5 * min(z-score^2, 9) per voxel away from its own plane, ramped in
+between 15 and 30 um from its soma. Brightness was built the same way and tested:
+
+Two-cell set (rebuilt images where available), F1 with `passing_processes` only -> with:
+
+| cell | pass-by only | depth (adopted) | depth x3 weight, 2 rounds | depth + brightness |
+|---|---|---|---|---|
+| 062623Ac7 | 0.813 | 0.857 | 0.876 | 0.798 |
+| 062623Ac6 | 0.788 | 0.820 | 0.910 | 0.780 |
+| 082323Ac1 | 0.650 | 0.676 | 0.633 | 0.691 |
+| 081523Bc5 | 0.849 | 0.852 | 0.840 | 0.799 |
+| 081523Bc6 | 0.580 | 0.579 | 0.588 | 0.293 |
+| 080723Bc4 | 0.762 | 0.758 | 0.746 | 0.656 |
+| 062623Ac10 | 0.593 | 0.598 | 0.586 | 0.357 |
+| 062623Ac11 | 0.735 | 0.738 | 0.729 | 0.564 |
+| 062623Ac12 | 0.963 | 0.956 | 0.935 | 0.962 |
+
+- **Depth, weight 0.5, one round: adopted** (`cell_signatures=True`, `sig_w_z=0.5`). Never worse by more than 0.01
+  here; 062623Ac7 is the crossing case of section E.
+- Stronger depth helps the 062623Ac6/7 image more and costs 0.01-0.05 elsewhere. Not adopted; worth a proper tune.
+- **Brightness: harmful** as built (`sig_w_b=0.0`, code left in). Brightness along a dendrite varies too much, and
+  the first assignment it is estimated from is the wrong one.
+- **Dimmer second somata with depth assignment: still not adopted.** 083023Ac3 0.22 -> 0.52, but 062623Ac12
+  0.96 -> 0.74, 070323Ac11 0.73 -> 0.60, 021820Ac11 (RGC) 0.79 -> 0.59. So the missed second soma is NOT solved.
+  What it needs: signatures that do not come from the proximity split (e.g. cluster the candidate branches by
+  depth first), and a test for a false soma (082323Ac1, 021820Ac11). Fused somata (080723Bc10) untouched.
+
+All 118 scored cells, old images, no starter, F1 median / mean, v0.4.0 -> pass-by + depth:
+
+| set | n | v0.4.0 | now |
+|---|---|---|---|
+| tune | 24 | 0.909 / 0.720 | 0.909 / 0.719 |
+| rtune | 12 | 0.939 / 0.895 | 0.939 / 0.895 |
+| test | 20 | 0.868 / 0.816 | 0.868 / 0.816 |
+| rtest | 12 | 0.822 / 0.759 | 0.828 / 0.761 |
+| newac | 30 | 0.808 / 0.704 | 0.808 / 0.721 |
+| newrgc | 20 | 0.888 / 0.827 | 0.887 / 0.826 |
+
+Only images with two or more found somata can change (18 of 118). Against pass-by only: 062623Ac7 +0.04,
+082323Ac1 +0.03, 012820Ac5 +0.02, 081523Bc6 +0.02, 021820Ac2 +0.01, 012820Ac2 -0.01, 100522Ac4 0.35 -> 0.28.
+Scores: `dev/results/passby_depth_no_starter_old_images.json`, `dev/results/depth*_two_cell_set_rebuilt.json`.
+Time: one more shortest-path run on multi-soma images only.
+
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
 Unpublished example images may go in the repo (Greg, 2026-12-22).

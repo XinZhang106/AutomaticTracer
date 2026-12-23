@@ -35,6 +35,8 @@ DEFAULTS = dict(
     # soma / other cells
     soma_r_um=15.0, soma_open_um=2.0, soma_tip_um=3.0,
     find_other_cells=True, other_rel=0.35, other_min_r_um=3.0, other_max=4,
+    cell_signatures=True, sig_rounds=1, sig_w_z=0.5, sig_w_b=0.0, sig_min_z_um=2.0, sig_min_logb=0.3, sig_min_nodes=300,
+    sig_r0_um=15.0, sig_r1_um=30.0,                      # several cells: second assignment by depth and brightness (cell_signatures)
     pass_by=True, pass_miss=0.45, pass_hit=0.8, pass_reach_um=15.0, pass_gap_um=4.0,   # a process that only passes a neighbouring soma (see passing_processes)
     auto_core_min=0.75, auto_elong_max=4.0,              # automatic start: soma at least this bright (vs the brightest), not elongated
     # one line per process
@@ -203,9 +205,31 @@ def find_cells(sm, p):
     return som, rest
 
 
+def cell_signatures(um, lab, logb, body, p):
+    """Several filled cells in one image usually differ in depth (stratification) or in brightness (how well they are
+    filled). From the first assignment: per cell, a plane through its dendrites away from the somata with the spread
+    around it, and the median log brightness with its spread. Used to make a second assignment in which a path through
+    voxels unlike its own cell costs more. A cell with a diffuse or two-layered arbor gets a wide spread = no effect."""
+    sig = np.zeros((len(body) + 1, 13), np.float32); C = np.array([b['xyz_um'] for b in body])
+    far = np.linalg.norm(um[:, None, :2] - C[None, :, :2], axis=2).min(1) > p['sig_r0_um']
+    for l, b in enumerate(body):
+        k = far & (lab == l + 1)
+        if k.sum() < p['sig_min_nodes']:
+            continue
+        A = np.c_[um[k, 0], um[k, 1], np.ones(k.sum())]; z = um[k, 2]; co = np.linalg.lstsq(A, z, rcond=None)[0]
+        for _ in range(3):                                # robust plane
+            r = z - A @ co; s = 1.4826 * np.median(np.abs(r - np.median(r))) + 1e-3; g = np.abs(r - np.median(r)) < 2.5 * s
+            co = np.linalg.lstsq(A[g], z[g], rcond=None)[0]
+        r = z - A @ co; co[2] += np.median(r); sz = max(1.4826 * np.median(np.abs(r - np.median(r))), p['sig_min_z_um'])
+        mb = np.median(logb[k]); sb = max(1.4826 * np.median(np.abs(logb[k] - mb)), p['sig_min_logb'])
+        sig[l + 1] = (1, co[0], co[1], co[2], sz, b['xyz_um'][0], b['xyz_um'][1], p['sig_w_z'], mb, sb, p['sig_w_b'], p['sig_r0_um'], p['sig_r1_um'])
+    return sig
+
+
 # ----------------------------------------------------------------------------- shortest paths and candidate tree
 @njit(cache=True)
-def _dijkstra(cost, dom, sz, sy, sx, seeds, labs):
+def _dijkstra(cost, dom, sz, sy, sx, seeds, labs, sig, lb):
+    # sig[l] = (on, a, b, c, s_z, soma x, soma y, w_z, mean log brightness, s_b, w_b, r0, r1): see cell_signatures
     Z, Y, X = dom.shape; df = dom.ravel(); cf = cost.ravel(); idx = np.full(Z * Y * X, -1, np.int32); n = 0
     for i in range(len(df)):
         if df[i]:
@@ -227,6 +251,7 @@ def _dijkstra(cost, dom, sz, sy, sx, seeds, labs):
             continue
         done[u] = True; order[m] = u; m += 1
         g = vox[u]; z = g // (Y * X); y = (g // X) % Y; x = g % X; cu = cf[g]
+        lu = lab[u]; on = lu < sig.shape[0] and sig[lu, 0] > 0
         for a in range(-1, 2):
             zz = z + a
             if zz < 0 or zz >= Z:
@@ -242,7 +267,14 @@ def _dijkstra(cost, dom, sz, sy, sx, seeds, labs):
                     j = idx[(zz * Y + yy) * X + xx]
                     if j < 0 or done[j]:
                         continue
-                    nd = np.float32(d + .5 * (cu + cf[vox[j]]) * np.sqrt(a * a * sz * sz + e * e * sy * sy + f * f * sx * sx))
+                    w = 1.0
+                    if on:                                # this cell's own depth and brightness: other voxels cost more
+                        q = sig[lu]; px = xx * sx; py = yy * sy
+                        ramp = (np.sqrt((px - q[5]) ** 2 + (py - q[6]) ** 2) - q[11]) / (q[12] - q[11])
+                        if ramp > 0:
+                            rz = (zz * sz - (q[1] * px + q[2] * py + q[3])) / q[4]; rb = (lb[vox[j]] - q[8]) / q[9]
+                            w = 1.0 + min(ramp, 1.0) * (q[7] * min(rz * rz, 9.0) + q[10] * min(rb * rb, 9.0))
+                    nd = np.float32(d + w * .5 * (cu + cf[vox[j]]) * np.sqrt(a * a * sz * sz + e * e * sy * sy + f * f * sx * sx))
                     if nd < dist[j]:
                         dist[j] = nd; par[j] = u; lab[j] = lab[u]; heappush(h, (nd, j))
     return vox, idx, dist, par, lab, order[:m]
@@ -339,10 +371,23 @@ def candidates(img, cells, axons, p, log=print):
     if axons:                                             # crossing an axon is possible, running along it is expensive
         tube = _stamp(_vox(axons, shape), shape, p['axon_r_um'], sp); tube.ravel()[own] = False
         cost[tube] *= p['axon_penalty']; tip |= _stamp(_vox(axons, shape), shape, p['axon_zone_um'], sp)
-    vox, idx, dist, par, lab, order = _dijkstra(cost, dom, sp[0], sp[1], sp[2], seeds, labs); del cost, dom
-    n = lambda u, s: max(1, int(round(u / s)))
-    keep = _cover(vox, idx, par, order, fg.ravel()[vox] & ~tip.ravel()[vox], shape, n(p['cover_z_um'], sp[0]),
-                  n(p['cover_xy_um'], sp[1]), n(p['cover_xy_um'], sp[2]))
+    n = lambda u, s: max(1, int(round(u / s))); nosig = np.zeros((1, 13), np.float32); logR = np.zeros(1, np.float32)
+    cov = lambda: _cover(vox, idx, par, order, fg.ravel()[vox] & ~tip.ravel()[vox], shape, n(p['cover_z_um'], sp[0]),
+                         n(p['cover_xy_um'], sp[1]), n(p['cover_xy_um'], sp[2]))
+    vox, idx, dist, par, lab, order = _dijkstra(cost, dom, sp[0], sp[1], sp[2], seeds, labs, nosig, logR); keep = cov()
+    if p['cell_signatures'] and len(body) > 1:            # second assignment by each cell's depth and brightness
+        logR = np.log(np.clip(R, .05 * T, None)).ravel().astype(np.float32)
+        for _ in range(p['sig_rounds']):
+            k = keep & (lab < 100) & fg.ravel()[vox]; zz, yy, xx = np.unravel_index(vox[k], shape)
+            sig = cell_signatures(np.c_[xx * sp[2], yy * sp[1], zz * sp[0]], lab[k], logR[vox[k]], body, p)
+            for l in range(len(body)):
+                if sig[l + 1, 0]:
+                    log('  cell %d: depth of the dendrites +-%.1f um, log brightness %.2f +-%.2f' % (l + 1, sig[l + 1, 4], sig[l + 1, 8], sig[l + 1, 9]))
+            if sig[:, 0].sum() < 2:
+                break
+            vox, idx, dist, par, lab, order = _dijkstra(cost, dom, sp[0], sp[1], sp[2], seeds, labs, sig, logR); keep = cov()
+        del logR
+    del cost, dom
     keep &= lab < 100; k = order[keep[order]]             # parents always precede their children
     new = np.full(len(vox), -1, np.int32); new[k] = np.arange(len(k)); pr = np.where(par[k] >= 0, new[par[k]], -1)
     g = vox[k]; zz, yy, xx = np.unravel_index(g, shape); um = np.c_[xx * sp[2], yy * sp[1], zz * sp[0]]
