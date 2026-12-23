@@ -19,6 +19,27 @@ Written 2026-12-22 by Claude (Opus 5.6) with Greg Schwartz. Last checked 2026-12
 5. **Second job: Xin's RGCs c1-c5** (not in the repo; Xin keeps them in `H:\Automatic_tracer\data_sample`). Run both engines on them.
 6. Then section E, in order. Use the new cells for tuning only after step 4 is recorded, and keep some untouched.
 
+## Fresh test 1 (2026-12-22, evening; v0.4.0 unchanged, no starter)
+
+Done on the Windows analysis machine (share at `Z:\`). Setup check reproduced exactly (F1 0.949 / 0.936). `pick_new.py 30 20 1` found 185 unused amacrine
+cells and 84 unused archive RGCs and drew 30 + 20; the cell list is `dev/results/fresh_test1_cells.json`, scores `dev/results/v0.4.0_fresh_test1_no_starter.json`,
+image quality added to `dev/qc.json`. **These 50 cells are now used once; do not count them as unseen again.** 155 amacrine and 64 RGC remain untouched.
+
+| median F1 (mean) | cells | fresh test 1 | section D "test" cells |
+|---|---|---|---|
+| amacrine, good images | 18 | 0.83 (0.77) | 0.89 |
+| amacrine, all | 30 | 0.81 (0.70) | 0.87 |
+| RGC, good images | 17 | 0.92 (0.88) | 0.84 |
+| RGC, all | 20 | 0.89 (0.83) | 0.82 |
+
+- One cell gave no output: 022924Bc3, "no soma found" (image quality 0.98). All other SWC files were structurally valid.
+- Amacrine F1 below 0.6 on good images: 082323Ac1 (0.56, 2 cells found). Worst overall: 082323Bc1 0.11 (3 cells), 080723Bc4 0.20, 081523Bc6 0.30, 081523Bc5 0.40.
+- RGC F1 below 0.7 on good images: 022118Ac6 0.68, 061919Bc1 0.61 (P 0.44), 072616Ac3 0.70 (P 0.55).
+- Axon labelled in 4 of 30 amacrine cells (011625Ac5, 070323Ac6, 082323Bc1, 091125Ac2) and 1 of 20 RGCs (022118Ac6); not yet checked by eye.
+- Windows: `qc.py` and `e4.py` stalled in `ProcessPoolExecutor(max_tasks_per_child=...)` (no workers, no output, 3 h). Use `python run_win.py qc SPLITS` and
+  `python run_win.py e4 auto SPLITS out.json` instead: same functions through `multiprocessing.Pool`. 50 cells took about 8 minutes with `TRACER_JOBS=6`.
+- Xin's c1-c5 are not on the share. `Z:\Automatic_cell_tracing\Data_example\rgc` has five other RGCs with full manual traces (voxel sizes differ from c1-c5).
+
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
 Unpublished example images may go in the repo (Greg, 2026-12-22).
