@@ -35,6 +35,7 @@ DEFAULTS = dict(
     # soma / other cells
     soma_r_um=15.0, soma_open_um=2.0, soma_tip_um=3.0,
     find_other_cells=True, other_rel=0.35, other_min_r_um=3.0, other_max=4,
+    pass_by=True, pass_miss=0.45, pass_hit=0.8, pass_reach_um=15.0, pass_gap_um=4.0,   # a process that only passes a neighbouring soma (see passing_processes)
     auto_core_min=0.75, auto_elong_max=4.0,              # automatic start: soma at least this bright (vs the brightest), not elongated
     # one line per process
     merge_pad_um=0.6, merge_z=1.6, merge_z_min_um=2.0, merge_gap_um=1.5,
@@ -731,10 +732,72 @@ def _starter_forest(cell, shape, sp):
     return np.array(um), np.array(par, np.int64)
 
 
+def passing_processes(par, um, lab, body, p, log=print):
+    """Several filled somata side by side: a dendrite of cell A that runs past the soma of cell B is cut there, and the far
+    part starts on B's surface, so it was given to B. Such a part leaves B sideways (its line misses the middle of B) and,
+    followed backwards, runs into soma A. It is given back to A. Returns the corrected labels."""
+    n = len(par); lab = lab.copy()
+    if len(body) < 2 or n == 0:
+        return lab
+    st = _steps(par, um); sub = st.copy(); heavy = np.full(n, -1); best = np.zeros(n)
+    for i in range(n - 1, -1, -1):                        # parents precede children
+        q = par[i]
+        if q >= 0:
+            sub[q] += sub[i]
+            if sub[i] > best[q]:
+                best[q] = sub[i]; heavy[q] = i
+    C = np.array([b['xyz_um'] for b in body]); Rb = np.array([b['r_um'] for b in body]); moved = {}
+    cross = lambda u, v: abs(u[0] * v[1] - u[1] * v[0])
+    trees = {}
+    for t in np.flatnonzero(par < 0):
+        l = int(lab[t]) - 1
+        if not 0 <= l < len(body) or sub[t] < 10:
+            continue
+        i = t; arc = 0.; a0 = None
+        while heavy[i] >= 0 and arc < 10:
+            i = heavy[i]; arc += st[i]
+            if a0 is None and arc >= 2:
+                a0 = i
+        if a0 is None or arc < 8:
+            continue
+        d = um[i, :2] - um[a0, :2]; m = np.linalg.norm(d)
+        if m < 3:
+            continue
+        d /= m
+        if cross(um[t, :2] - C[l, :2], d) < p['pass_miss'] * Rb[l]:      # leaves this soma outwards: its own process
+            continue
+        for k in range(len(body)):
+            if k == l:
+                continue
+            v = C[k, :2] - um[t, :2]; back = -float(v @ d)
+            if 0 < back <= 2 * Rb[l] + Rb[k] + p['pass_reach_um'] and cross(v, d) <= p['pass_hit'] * Rb[k] + 1 \
+                    and abs(C[k, 2] - um[t, 2]) <= Rb[k] + 6:
+                # where the two somata are apart, cell k must have been traced along that line up to this soma
+                q = um[t, :2] - np.arange(0., back, 1.)[:, None] * d
+                q = q[(np.linalg.norm(q - C[l, :2], axis=1) > Rb[l] + 1) & (np.linalg.norm(q - C[k, :2], axis=1) > Rb[k] + 1)]
+                if len(q) > p['pass_gap_um']:
+                    if k not in trees:
+                        w = np.flatnonzero(lab == k + 1); trees[k] = cKDTree(um[w, :2]) if len(w) else None
+                    if trees[k] is None or (trees[k].query(q)[0] <= 2.5).mean() < .6:
+                        continue
+                moved[t] = k + 1; break
+    if moved:
+        new = np.zeros(n, np.int64)
+        for i in range(n):
+            new[i] = moved.get(i, 0) if par[i] < 0 else new[par[i]]
+        lab[new > 0] = new[new > 0]
+        for t, k in moved.items():
+            log('  process starting beside another soma at x,y = %.0f, %.0f um runs back to soma %d: given to cell %d (%.0f um of candidates)'
+                % (um[t, 0], um[t, 1], k, k, sub[t]))
+    return lab
+
+
 def trace_cells(img, cells, axons, p, log=print, model=None):
     """cells: [(soma paths, dendrite paths), ...] or None to start from automatically found somata.
     Returns one tree per cell: dict(xyz um, r um, type (1 soma, 2 axon, 3 dendrite), parent (-1 root, parents first), ...)"""
     sp = p['spacing']; C = candidates(img, cells, axons, p, log); par, um = C['par'].astype(np.int64), C['um']; node = np.zeros(len(par), bool)
+    if p.get('pass_by', True) and C['auto']:
+        C['lab'] = passing_processes(par, um, C['lab'], C['body'], p, log)
     st = _steps(par, um); conf = np.ones(len(par))
     if (par >= 0).any():
         X, pid, L, pp = piece_features(par, um, C['F'], p['piece_um'])

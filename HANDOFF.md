@@ -142,6 +142,46 @@ it (two-cell problem); 102825Ac2 gains short false twigs along one dendrite, cau
 Next for mosaics: decide where rebuilt images should live (Greg), re-run the 5 two-channel folders, and look at
 the multi-cell tile folders. The remaining errors on these images are section E, item 1.
 
+### Two filled cells side by side (2026-12-23): one change adopted, `passing_processes`
+
+By eye, the "two-cell" failures are four different things:
+1. A dendrite of cell A runs past the soma of cell B. Paths cannot cross a soma, so the far part starts on B's
+   surface and all of it went to B (081523Bc5/Bc6: half an arbor; 062623Ac11; 082323Ac1). **Fixed, below.**
+2. The second soma is not found: dimmer than 75 % of the brightest (083023Ac3 core 0.59, 070323Ac11 0.74) or fused
+   with its neighbour into one body (080723Bc10). Lowering `auto_core_min` to 0.55 was tried on 14 images:
+   083023Ac3 0.22 -> 0.48, but 062623Ac12 0.96 -> 0.76 and 070323Ac11 0.73 -> 0.60. Not adopted.
+3. A false second soma (a bright thick stretch of dendrite) takes part of the arbor (082323Ac1). Not addressed.
+4. Arbors that cross far from the somata (062623Ac7, the case in section E). Not addressed.
+
+`passing_processes` (adaptive_engine.py, called at the start of `trace_cells`, automatic start only, only when
+there are at least two somata): a primary process is given to another cell when (a) its first 2-10 um do not point
+away from the soma it starts on (its line misses the soma centre by >= 0.45 soma radius), (b) followed backwards,
+the line hits the other soma (within 0.8 radius + 1 um, no more than 15 um beyond both somata, similar depth), and
+(c) if the two somata are more than 4 um apart along that line, the other cell has candidates along >= 60 % of the
+gap. (c) was added after the first version moved a main dendrite of an RGC to a small bright body 30 um away
+(021820Ac11 0.78 -> 0.58; with (c) 0.78). The moved process is joined to the soma of its new cell by a straight
+line (it stays a root); that is a short false segment past the neighbouring soma. Switch off: `pass_by=False`.
+
+All 118 scored cells, old images, no starter, F1 median / mean:
+
+| set | n | v0.4.0 | with `passing_processes` |
+|---|---|---|---|
+| tune | 24 | 0.909 / 0.720 | 0.909 / 0.720 |
+| rtune | 12 | 0.939 / 0.895 | 0.939 / 0.895 |
+| test | 20 | 0.868 / 0.816 | 0.868 / 0.816 |
+| rtest | 12 | 0.822 / 0.759 | 0.822 / 0.759 |
+| newac | 30 | 0.808 / 0.704 | 0.808 / 0.719 |
+| newrgc | 20 | 0.888 / 0.827 | 0.888 / 0.827 |
+
+111 cells identical. Changed: 081523Bc5 0.40 -> 0.78, 082323Ac1 0.56 -> 0.65, 062623Ac11 0.70 -> 0.74,
+081523Bc6 0.30 -> 0.27, 091125Ac3 0.765 -> 0.759, 012820Ac5 0.805 -> 0.804. On the rebuilt mosaics the pair is
+081523Bc5 0.60 -> 0.85 and 081523Bc6 0.28 -> 0.58; 062623Ac10 0.61 -> 0.59; nine others unchanged.
+The threshold 0.45 was set on 081523Bc5 (0.6 did nothing, measured values there 0.51-0.55), so these cells are
+now tuning cells for this rule, not test cells. Scores: `dev/results/passby_*.json`, `dev/results/v0.4.0_two_cell_set_rebuilt.json`.
+`dev/try_rs.py` now takes parameters (`TRACER_P='{"pass_by": false}'`) and an output name (`TRACER_V`).
+Pairs with a human trace for both cells of one image, useful as truth: 081523Bc5/Bc6, 062623Ac10/11/12,
+062623Ac6/7/8, 080723Bc4/Bc5, 080723Bc9/Bc10, 070323Ac10/11.
+
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
 Unpublished example images may go in the repo (Greg, 2026-12-22).

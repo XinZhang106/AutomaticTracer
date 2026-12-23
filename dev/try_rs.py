@@ -4,7 +4,8 @@ H=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,H)
 def ef(a):
     rs,c=a; import common; f0=common.image_file
     common.image_file=lambda x: (os.path.join(rs,x+'_cell.tif') if os.path.exists(os.path.join(rs,x+'_cell.tif')) else f0(x))
-    import e4; os.makedirs('e2e/rs4',exist_ok=True); return e4.f(('rs',c))
+    import e4, adaptive_engine as E; E.DEFAULTS.update(json.loads(os.environ.get('TRACER_P','{}')))   # TRACER_P='{"pass_by": false}' to try parameters
+    v=os.environ.get('TRACER_V','rs'); os.makedirs(f'e2e/{v}4',exist_ok=True); return e4.f((v,c))
 if __name__=='__main__':
     rs,cells,out=sys.argv[1:4]; rs=os.path.abspath(rs); o=[]
     with mp.Pool(int(os.environ.get('TRACER_JOBS','6')),maxtasksperchild=1) as p:
