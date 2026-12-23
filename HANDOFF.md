@@ -59,6 +59,44 @@ F1 on the 12 mosaics, no starter:
 - A seam test separates the two groups cleanly so far: the share of background cells next to a sharp step is 0.000 in ordinary images and at least 0.012 in mosaics.
 - Not solved: tiles also differ in contrast (gain), and seams with wide blend zones are not closed, so tiles are not always separated.
 
+### Re-stitching from the raw tiles (2026-12-22, works; tracer unchanged)
+
+Greg confirmed the original tiles exist. They are in the cell folders: 123 of the 279 folders in `dAC_images/done`
+hold a stitch, and 113 of those also hold the raw ScanImage tiles (16-bit, 3 channels, stage position in the header;
+one cell has them in a subfolder). The old stitches were made after each tile was scaled to 8 bits on its own,
+which is where the uneven levels come from; in some, a tile was squeezed to a few grey levels and the data are gone.
+
+`dev/restitch.py OUTDIR CELLS` rebuilds the image from the raw tiles in the frame of the old stitch, so the human
+trace still fits: each tile minus its own dark level (median), no gain change, weighted mean in overlaps, written
+as 16 bit to OUTDIR (never to the share). `dev/tile_reg.py` places the tiles: one cell channel per image, best tile
+matched to the old stitch as anchor, the others searched near their stage position (stage positions are off by up
+to ~15 %), and tiles the old stitch cannot place are registered against the raw tiles already placed. The check
+that matters is raw tile against raw tile in their overlap (`overlap_r`, 0.5-0.98 when right, near 0 when wrong);
+`ok` in `restitch.json` needs it. `dev/try_rs.py RSDIR CELLS out.json` scores the tracer on the rebuilt images.
+
+Nine of the eleven stitched amacrine cells of the mosaic set (082323Bc1: the tiles in `old version` do not match its
+stitch; 111822Ac4: no raw tiles). v0.4.0, no starter, F1 old stitch -> rebuilt:
+
+| cell | old | rebuilt | P / R rebuilt | note |
+|---|---|---|---|---|
+| 080723Bc4 | 0.20 | 0.76 | 0.72 / 0.80 | |
+| 100522Ac2 | 0.58 | 0.96 | 0.96 / 0.96 | |
+| 103023Ac3 | 0.57 | 0.83 | 0.75 / 0.93 | |
+| 081523Bc5 | 0.40 | 0.60 | 0.76 / 0.50 | two filled cells in one image |
+| 062822Ac2 | 0.80 | 0.92 | 0.90 / 0.94 | |
+| 070323Ac11 | 0.68 | 0.73 | 0.59 / 0.95 | image holds cells 10 and 11 |
+| 081523Ac5 | 0.81 | 0.78 | 0.65 / 0.98 | |
+| 081523Bc6 | 0.30 | 0.28 | 0.21 / 0.46 | two filled cells in one image |
+| 083023Ac3 | 0.34 | 0.22 | 0.13 / 0.64 | tracer follows the larger neighbouring cell |
+| mean / median | 0.52 / 0.57 | 0.68 / 0.76 | | |
+
+Recall is now 0.8-0.98 except where two filled cells share the image; what is left on these images is the
+two-cell problem (section E), not the tiles. Not done: the other ~100 stitched cells have not been rebuilt, the
+rebuilt images are only local (`local/rs6`, not in the repo, not on the share), and the RGC mosaic 041619Ac1
+(Archive/Images/Confocal) was not looked at. One thing found on the way: a zero strip 1-2 px wide at the frame
+border makes the tracer draw a line along it (restitch.py fills such slivers; the tracer itself is unchanged).
+Scores: `dev/results/v0.4.0_restitched_9.json`, tile placement: `dev/results/restitch_9_registration.json`.
+
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
 Unpublished example images may go in the repo (Greg, 2026-12-22).
