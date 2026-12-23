@@ -40,6 +40,25 @@ image quality added to `dev/qc.json`. **These 50 cells are now used once; do not
   `python run_win.py e4 auto SPLITS out.json` instead: same functions through `multiprocessing.Pool`. 50 cells took about 8 minutes with `TRACER_JOBS=6`.
 - Xin's c1-c5 are not on the share. `Z:\Automatic_cell_tracing\Data_example\rgc` has five other RGCs with full manual traces (voxel sizes differ from c1-c5).
 
+### Stitched mosaics with uneven tiles (tried 2026-12-22, nothing adopted)
+
+About 12 of the 118 cells used so far are mosaics whose tiles have different baseline levels (most are 8-bit, e.g. one tile at 17 and its neighbours
+at 56) and often different contrast; 9 of them are among the 30 fresh amacrine cells. The single per-slice median in `flatten_background` is wrong for
+them, and the trace follows seams and image borders. Three corrections were tried (`dev/mosaic.py`, run with `python try_mosaic.py bg|bgn|eq CELLS out.json`).
+F1 on the 12 mosaics, no starter:
+
+| | mean | median | notes |
+|---|---|---|---|
+| v0.4.0 | 0.54 | 0.58 | |
+| `bg`: local background (40 um median), snapped at seams | 0.58 | 0.59 | 080723Bc4 0.20 -> 0.60, 100522Ac2 0.58 -> 0.85, 083023Ac3 0.34 -> 0.58; but 111822Ac4 0.91 -> 0.49, 041619Ac1 0.77 -> 0.48 |
+| `bgn`: the same plus local noise equalisation | 0.45 | 0.43 | helps 082323Bc1 (0.11 -> 0.38) and 081523Bc5 (0.40 -> 0.70), breaks most others |
+| `eq`: find seams, shift each tile to the slice baseline | 0.56 | 0.57 | 070323Ac11 0.68 -> 0.80, 080723Bc4 0.20 -> 0.44; 083023Ac3 0.34 -> 0.22; 4 of 12 not split into tiles |
+
+- Local background must not be applied to ordinary images: 040419Ac3 fell from 0.95 to 0.81 and 033116Ac2 to 0. The out-of-focus glow of the cell is
+  evidence the later steps use. `eq` leaves ordinary images exactly unchanged (checked on 040419Ac3, 033116Ac2, 062723Ac3, 091125Ac3).
+- A seam test separates the two groups cleanly so far: the share of background cells next to a sharp step is 0.000 in ordinary images and at least 0.012 in mosaics.
+- Not solved: tiles also differ in contrast (gain), and seams with wide blend zones are not closed, so tiles are not always separated.
+
 What Greg asked for: it must work on amacrine cells **and** RGCs without breaking either; aim for good-quality images, not poor fills; trace every filled cell
 in an image separately; axon as its own class; proper SWC with radii; save examples where the automatic trace beats the human one.
 Unpublished example images may go in the repo (Greg, 2026-12-22).
